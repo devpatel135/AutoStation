@@ -302,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     site = Path(args[0]) if args else Path("site")
     probs = check_site(site)
+    if "--for-publish" in args and (site / ".autostation-local-preview").exists():
+        probs.append("Local private preview cannot be uploaded as public Pages")
     for p in probs:
         print("PROBLEM", p)
     n = len(list(site.rglob("*.html"))) if site.exists() else 0

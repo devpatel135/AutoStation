@@ -53,6 +53,9 @@
 
   /* the one-sentence verdict used on Home and at the top of Fleet */
   function verdict(fleet, nSignals) {
+    var publication = fleet && fleet.publication;
+    if (publication && publication.telemetry === 'aggregate') return {status:'grey',text:'Public aggregate monitoring',detail:String(publication.runs || 0) + ' runs; data is ' + publication.freshness + '. Operational details require the local private companion.'};
+    if (publication && publication.telemetry === 'none') return {status:'grey',text:'Operational details are private',detail:'The public publishing policy withholds live telemetry. Use the current-user private companion.'};
     var status = fleet && ['green', 'amber', 'red'].indexOf(fleet.status) >= 0 ? fleet.status : 'grey';
     var text;
     if (status === 'green') text = 'Everything is running';
@@ -81,7 +84,8 @@
     return sigs.slice().sort(function (a, b) { return (SEV[b.severity] || 0) - (SEV[a.severity] || 0); });
   }
   function totals(metrics) {
-    var out = { names: 0, runs: 0, failed: 0 };
+    var out = { names: 0, runs: 0, failed: 0, window_days: 30 };
+    if (metrics && metrics.publication && metrics.publication.telemetry === "aggregate") { var p = metrics.publication; out.runs = p.runs || 0; out.failed = (p.statuses.failed || 0) + (p.statuses.hung || 0) + (p.statuses.self_heal_failed || 0); out.window_days = p.retention_days; return out; }
     if (!metrics || !metrics.automations) return out;
     Object.keys(metrics.automations).forEach(function (k) { var a = metrics.automations[k] || {}; out.names++; out.runs += a.runs || 0; out.failed += a.failed || 0; });
     return out;
@@ -99,7 +103,7 @@
       if (v.status === 'grey') return;
       var tiles = el('div', null, 'tiles');
       var tile = function (n, l) { var d = el('div', null, 'tile'); d.appendChild(el('div', n, 'n')); d.appendChild(el('div', l, 'l')); tiles.appendChild(d); };
-      tile(t.names, 'Automations reporting'); tile(t.runs, 'Runs (30 days)'); tile(t.runs ? pct(1 - t.failed / t.runs) : '-', 'Success rate'); tile(sigs.length, 'Open problems');
+      tile(t.names, 'Automations reporting'); tile(t.runs, 'Runs (' + t.window_days + ' days)'); tile(t.runs ? pct(1 - t.failed / t.runs) : '-', 'Success rate'); tile(sigs.length, 'Open problems');
       host.appendChild(tiles);
       if (sigs.length) {
         host.appendChild(el('h2', 'Needs attention'));
@@ -149,7 +153,7 @@
       var leads = {
         problems: sigs.length ? plural(sigs.length, 'open problem', 'open problems') + ', most serious first.' : 'No problems right now.',
         automations: plural(rows('#autos') / 2, 'automation', 'automations') + '; click a name for versions, schedule and recent runs.',
-        runs: t.runs ? plural(t.runs, 'run', 'runs') + ' in the last 30 days, ' + t.failed + ' failed.' : 'No runs have been reported yet.',
+        runs: t.runs ? plural(t.runs, 'run', 'runs') + ' in the last ' + t.window_days + ' days, ' + t.failed + ' failed.' : 'No runs have been reported yet.',
         machines: rows('#sec-machines') ? plural(rows('#sec-machines'), 'machine', 'machines') + ' reporting.' : 'No machine has reported yet.',
         schedules: rows('#sec-schedules') ? plural(rows('#sec-schedules'), 'scheduled slot', 'scheduled slots') + ', with the next run times.' : 'Nothing is scheduled yet.',
         releases: 'What was released to which ring, who changed what, and whether the registry is signed.',

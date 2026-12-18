@@ -288,6 +288,8 @@ from . import project_settings
 project_settings.routes(app)
 from . import handoff
 handoff.routes(app)
+from . import local_jobs
+local_jobs.routes(app)
 
 
 # ── Static files (UI) ─────────────────────────────────────────────────────────

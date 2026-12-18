@@ -49,3 +49,17 @@ def test_managed_form_examples_use_exact_registry_operation_fields():
     assert examples['upsert-pipeline']['enabled'] is False
     assert 'classification' in examples['new-automation']
     assert 'Authorization' not in manage.SCRIPT and 'localStorage' not in manage.SCRIPT
+
+
+def test_checkpoint_controls_show_exact_waiting_gate_without_prepared_results():
+    from registry.portal import manage
+    import json,re
+    run_id='a'*32
+    state={'pipeline':'invoice-chain','digest':'b'*64,'status':'waiting_approval','step':0,'next_step':1,
+        'steps':{'0':{'status':'success','run_id':'run-source'}},'next_params':{'record_id':'PRIVATE-PREPARED-RESULT'}}
+    html=manage.panel({}, {}, {run_id:state})
+    embedded=re.search(r'id="managed-data">(.*?)</script>',html,re.S).group(1)
+    data=json.loads(embedded)
+    assert data['pipeline_runs'][run_id]['status']=='waiting_approval'
+    assert data['pipeline_runs'][run_id]['next_step']==1 and 'PRIVATE-PREPARED-RESULT' not in html
+    assert 'managed-runs' in html and 'Prepare ' in manage.SCRIPT and 'pipeline_run:id' in manage.SCRIPT

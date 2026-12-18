@@ -311,5 +311,12 @@ def pipeline_digest(manifest: dict, name: str) -> str:
         releases.append({'automation': step['automation'], 'ring': step['ring'],
                          'version': version, 'sha256': record.get('sha256'),
                          'platforms': entry.get('platforms')})
-    raw = json.dumps({'definition': definition, 'releases': releases}, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    binding={'definition': definition, 'releases': releases}
+    if definition.get('require_authenticated_runs') is True:
+        devices=(manifest.get('telemetry') or {}).get('devices') or {}
+        targets={(step['automation'],step['ring']) for step in definition['steps']}
+        binding['telemetry_enrollments']={name:entry for name,entry in devices.items()
+            if isinstance(entry,dict) and any(automation in (entry.get('automations') or [])
+                and ring in (entry.get('rings') or []) for automation,ring in targets)}
+    raw = json.dumps(binding, sort_keys=True, separators=(',', ':'), allow_nan=False)
     return hashlib.sha256(raw.encode()).hexdigest()

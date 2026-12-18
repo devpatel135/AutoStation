@@ -29,10 +29,15 @@ The same authoring section can import a bounded Python/Node source ZIP, edit
 registered existing files with optimistic content digests, and export a repeatable
 source ZIP. Projects stay beneath `~/autostation-projects`; no import executes code
 or installs dependencies. ZIPs need automation.yaml at their root; limits are 100
-UTF-8 text files, 250 KB/file, 750 KB expanded and 700 KB compressed, using ASCII
+files, 250 KB/file, 750 KB expanded and 700 KB compressed, using ASCII
 paths. Traversal, symlinks/case collisions, known secret material and dependency
-install hooks are refused. Text assets are preserved; binary assets and arbitrary
-repository/dependency imports remain unsupported. Review contents before sharing,
+install hooks are refused. Text assets and validated passive PNG assets are preserved. Exact pinned
+dependency declarations are metadata only; arbitrary binaries and automatic
+dependency installation remain unsupported. A reviewed SHA-256 can bind a team
+ZIP import to its immutable handoff. The same panel starts bounded recorder
+capture, edits the converted draft and explicitly runs/tests its exact digest.
+Tests execute trusted source as your OS account, not in an OS sandbox; review
+source before running. See [local authoring](LOCAL_CONNECTIONS.md). Review contents before sharing,
 then use the normal GitHub source PR and release flow. See the Studio README for
 API and export boundaries.
 
@@ -88,8 +93,12 @@ advancing; deliberately start another run after reviewing the change. Existing
 polling, logging and publication latency applies. These are event chains over the
 existing trigger model: they do not provide a durable distributed transaction
 engine, arbitrary loops, parallel joins, output expressions or exactly-once
-external business effects. Telemetry retains the existing advisory trust model;
-verify consequential effects in the target system before retrying uncertain work.
+external business effects. Authenticated pipelines also support bounded result
+conditions, public scalar mappings and provider-reviewed approval/rejection gates,
+with durable checkpoints on the existing triggers branch. These features require
+explicit device enrollment and authenticated runs. Legacy records remain advisory.
+See [pipeline contracts](PIPELINES.md) for fields and restrictions; verify business
+effects in the target system before retrying uncertain work.
 
 ## Adjustable Git-native permissions
 
@@ -181,3 +190,17 @@ contracts are mapped in [integration](INTEGRATION_MAP.md).
 After upgrading the platform to this release-bound pipeline format, start new named
 pipeline runs. Previously queued definition-only fingerprints intentionally no
 longer match; they must not silently continue under different payload releases.
+
+## Enroll and observe privately
+
+Public installers contain no shared upload credential. Enroll the installing
+user’s approved repository access and device signing identity explicitly through
+the installed wrapper. Device proposals contain only public-key/scope metadata
+and require reviewed provider operations. See [logging enrollment](LOGGING_ENROLLMENT.md)
+and [device identity](TELEMETRY_IDENTITY.md).
+
+Public Pages publishes safe aggregate counts according to publication policy.
+For detailed views in the same shell, use `python tools/amx.py private-fleet sync
+--logs-repository TEAM/PRIVATE-LOGS`, followed by `python tools/amx.py private-fleet
+serve`. The helper uses the current user’s GitHub CLI login and loopback companion.
+See [publication privacy](PUBLICATION_PRIVACY.md).

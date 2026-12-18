@@ -12,7 +12,11 @@ signed installer has actual qualification evidence. Existing Windows development
 
 Local connection references/defaults, exact-run cancellation, onboarding planning and
 offline recovery now integrate with those same source, registry and runtime paths.
-See the [integration map](docs/INTEGRATION_MAP.md) for contracts and supported limits.
+Authenticated device telemetry, per-user logging enrollment, public aggregate/private
+local fleet views, durable pipeline conditions/mapping and reviewed approval gates
+use those same contracts. Local authoring adds bounded recorder/test jobs, passive
+PNG assets and immutable team ZIP handoff. See the
+[integration map](docs/INTEGRATION_MAP.md) for contracts and supported limits.
 
 See [product usage](docs/GITHUB_PRODUCT.md) and [shipping status](docs/SHIPPING_STATUS.md) for the exact behavior,
 validation evidence and remaining native-installation checks. These changes do not by themselves qualify every automation

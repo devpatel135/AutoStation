@@ -4,243 +4,834 @@
   "title": "AUTOSTATION registry manifest (schema_version 1)",
   "description": "Structure of manifest.yaml. Semantic rules (ring promotion order, compatibility matrix, requires satisfiability, artifact hashes) are enforced by `python -m registry validate`; this schema covers shape and value formats and is meant for editor tooling. Always quote times (\"09:00\") and versions (\"1.0.0\") in YAML.",
   "type": "object",
-  "required": ["schema_version", "components", "automations"],
+  "required": [
+    "schema_version",
+    "components",
+    "automations"
+  ],
   "additionalProperties": true,
   "properties": {
-    "operator_access": {"type": "object", "required": ["enforced", "roles"], "additionalProperties": false, "properties": {"enforced": {"type": "boolean"}, "roles": {"type": "object", "additionalProperties": {"type": "object", "required": ["members", "actions", "targets"], "additionalProperties": false, "properties": {"members": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "actions": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "targets": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}}}},
-    "pipelines": {"type": "object", "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{1,62}$"}, "additionalProperties": {"$ref": "#/$defs/pipeline"}},
-    "schema_version": { "const": 1 },
+    "operator_access": {
+      "type": "object",
+      "required": [
+        "enforced",
+        "roles"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "enforced": {
+          "type": "boolean"
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "members",
+              "actions",
+              "targets"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "members": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "actions": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "targets": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pipelines": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/pipeline"
+      }
+    },
+    "schema_version": {
+      "const": 1
+    },
     "fleet": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "paused": { "type": "boolean", "description": "Global kill-switch: wrapper-core halts every automation." },
-        "paused_reason": { "type": "string", "maxLength": 300 }
+        "paused": {
+          "type": "boolean",
+          "description": "Global kill-switch: wrapper-core halts every automation."
+        },
+        "paused_reason": {
+          "type": "string",
+          "maxLength": 300
+        }
       }
     },
     "rings": {
       "type": "array",
-      "items": { "enum": ["dev", "pilot", "broad"] },
+      "items": {
+        "enum": [
+          "dev",
+          "pilot",
+          "broad"
+        ]
+      },
       "description": "Promotion order is always dev -> pilot -> broad."
     },
     "compatibility": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["wrapper_core", "execution_framework"],
+        "required": [
+          "wrapper_core",
+          "execution_framework"
+        ],
         "additionalProperties": false,
         "properties": {
-          "wrapper_core": { "$ref": "#/$defs/versionSpec" },
-          "execution_framework": { "$ref": "#/$defs/versionSpec" }
+          "wrapper_core": {
+            "$ref": "#/$defs/versionSpec"
+          },
+          "execution_framework": {
+            "$ref": "#/$defs/versionSpec"
+          }
         }
       }
     },
     "components": {
       "type": "object",
-      "additionalProperties": { "$ref": "#/$defs/component" }
+      "additionalProperties": {
+        "$ref": "#/$defs/component"
+      }
     },
     "assets": {
       "type": "object",
       "description": "Dynamic non-secret config: `default` plus optional per-ring overrides. NEVER put credentials here.",
       "properties": {
-        "default": { "type": "object" },
-        "dev": { "type": "object" },
-        "pilot": { "type": "object" },
-        "broad": { "type": "object" }
+        "default": {
+          "type": "object"
+        },
+        "dev": {
+          "type": "object"
+        },
+        "pilot": {
+          "type": "object"
+        },
+        "broad": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "automations": {
       "type": "object",
-      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9-]{1,62}$" },
-      "additionalProperties": { "$ref": "#/$defs/automation" }
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/automation"
+      }
+    },
+    "pipeline_decisions": {
+      "type": "object",
+      "maxProperties": 500,
+      "propertyNames": {
+        "pattern": "^[0-9a-f]{32}:[1-3]$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "pipeline",
+          "pipeline_run",
+          "step",
+          "digest",
+          "decision",
+          "actor",
+          "reason",
+          "decided_at"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pipeline": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+          },
+          "pipeline_run": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "pattern": "^(github|gitlab):[A-Za-z0-9][A-Za-z0-9_.@-]{0,100}$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "decided_at": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          }
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "required": [
+        "devices"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "devices": {
+          "type": "object",
+          "maxProperties": 2000,
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "automations",
+              "host",
+              "public_key",
+              "rings",
+              "status"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "public_key": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "status": {
+                "enum": [
+                  "active",
+                  "revoked"
+                ]
+              },
+              "host": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "automations": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 200,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "rings": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 3,
+                "items": {
+                  "enum": [
+                    "dev",
+                    "pilot",
+                    "broad"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {
-    "semver": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
-    "versionSpec": { "type": "string", "pattern": "^\\s*(([<>]=?|==|!=)?\\s*v?\\d+(\\.\\d+){0,2}(-[0-9A-Za-z.-]+)?\\s*,?\\s*)+$|^\\*$" },
-    "sha256": { "type": "string", "pattern": "^[0-9a-fA-F]{64}$" },
-    "classification": { "enum": ["public", "internal", "confidential", "restricted"] },
+    "semver": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$"
+    },
+    "versionSpec": {
+      "type": "string",
+      "pattern": "^\\s*(([<>]=?|==|!=)?\\s*v?\\d+(\\.\\d+){0,2}(-[0-9A-Za-z.-]+)?\\s*,?\\s*)+$|^\\*$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$"
+    },
+    "classification": {
+      "enum": [
+        "public",
+        "internal",
+        "confidential",
+        "restricted"
+      ]
+    },
     "ringMap": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "dev": { "$ref": "#/$defs/semver" },
-        "pilot": { "$ref": "#/$defs/semver" },
-        "broad": { "$ref": "#/$defs/semver" }
+        "dev": {
+          "$ref": "#/$defs/semver"
+        },
+        "pilot": {
+          "$ref": "#/$defs/semver"
+        },
+        "broad": {
+          "$ref": "#/$defs/semver"
+        }
       }
     },
     "versionRecord": {
       "type": "object",
-      "required": ["url", "sha256"],
+      "required": [
+        "url",
+        "sha256"
+      ],
       "additionalProperties": false,
       "properties": {
-        "url": { "type": "string", "minLength": 1, "description": "Relative to the registry base, or an absolute http(s) URL." },
-        "sha256": { "$ref": "#/$defs/sha256" },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the registry base, or an absolute http(s) URL."
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
         "platform_artifacts": {
-          "type": "object", "minProperties": 1,
-          "propertyNames": { "enum": ["windows-x64", "macos-arm64", "macos-x64"] },
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "windows-x64",
+              "macos-arm64",
+              "macos-x64"
+            ]
+          },
           "additionalProperties": {
-            "type": "object", "required": ["url", "sha256"], "additionalProperties": false,
-            "properties": { "url": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/$defs/sha256" } }
+            "type": "object",
+            "required": [
+              "url",
+              "sha256"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256"
+              }
+            }
           }
         },
         "requires": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "wrapper_core": { "$ref": "#/$defs/versionSpec" },
-            "execution_framework": { "$ref": "#/$defs/versionSpec" }
+            "wrapper_core": {
+              "$ref": "#/$defs/versionSpec"
+            },
+            "execution_framework": {
+              "$ref": "#/$defs/versionSpec"
+            }
           }
         }
       }
     },
     "component": {
       "type": "object",
-      "required": ["rings", "versions"],
+      "required": [
+        "rings",
+        "versions"
+      ],
       "properties": {
-        "rings": { "$ref": "#/$defs/ringMap" },
+        "rings": {
+          "$ref": "#/$defs/ringMap"
+        },
         "versions": {
           "type": "object",
-          "patternProperties": { "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$": { "$ref": "#/$defs/versionRecord" } },
+          "patternProperties": {
+            "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$": {
+              "$ref": "#/$defs/versionRecord"
+            }
+          },
           "additionalProperties": false
         }
       }
     },
-    "day": { "type": "string", "pattern": "^([Mm]onday|[Tt]uesday|[Ww]ednesday|[Tt]hursday|[Ff]riday|[Ss]aturday|[Ss]unday)$" },
-    "hhmm": { "type": "string", "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$" },
+    "day": {
+      "type": "string",
+      "pattern": "^([Mm]onday|[Tt]uesday|[Ww]ednesday|[Tt]hursday|[Ff]riday|[Ss]aturday|[Ss]unday)$"
+    },
+    "hhmm": {
+      "type": "string",
+      "pattern": "^([01]?\\d|2[0-3]):[0-5]\\d$"
+    },
     "slot": {
       "type": "object",
-      "required": ["id", "type"],
+      "required": [
+        "id",
+        "type"
+      ],
       "properties": {
-        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$" },
-        "type": { "enum": ["daily", "weekly", "hourly", "poll", "monthly", "weekdays", "interval", "cron"] },
-        "time": { "$ref": "#/$defs/hhmm" },
-        "days": { "type": "array", "items": { "$ref": "#/$defs/day" } },
-        "every": { "type": "integer", "minimum": 1 },
-        "every_minutes": { "type": "integer", "minimum": 1, "maximum": 1440 },
-        "day": { "anyOf": [ { "type": "integer", "minimum": 1, "maximum": 31 }, { "enum": ["last"] },
-                            { "type": "array", "minItems": 1, "maxItems": 32, "items": { "anyOf": [ { "type": "integer", "minimum": 1, "maximum": 31 }, { "enum": ["last"] } ] } } ] },
-        "months": { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 12 } },
-        "window": { "type": "string", "pattern": "^\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*-\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*$" },
-        "expr": { "type": "string", "maxLength": 100 },
-        "params": { "type": "object" }
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,40}$"
+        },
+        "type": {
+          "enum": [
+            "daily",
+            "weekly",
+            "hourly",
+            "poll",
+            "monthly",
+            "weekdays",
+            "interval",
+            "cron"
+          ]
+        },
+        "time": {
+          "$ref": "#/$defs/hhmm"
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/day"
+          }
+        },
+        "every": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "every_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        },
+        "day": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 31
+            },
+            {
+              "enum": [
+                "last"
+              ]
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 31
+                  },
+                  {
+                    "enum": [
+                      "last"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "months": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12
+          }
+        },
+        "window": {
+          "type": "string",
+          "pattern": "^\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*-\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*$"
+        },
+        "expr": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "params": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "maintenanceWindow": {
       "type": "object",
       "properties": {
-        "days": { "type": "array", "items": { "$ref": "#/$defs/day" } },
-        "daily": { "type": "string", "pattern": "^\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*-\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*$" }
+        "days": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/day"
+          }
+        },
+        "daily": {
+          "type": "string",
+          "pattern": "^\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*-\\s*([01]?\\d|2[0-3]):[0-5]\\d\\s*$"
+        }
       },
       "additionalProperties": false
     },
     "schedule": {
       "type": "object",
       "properties": {
-        "timezone": { "type": "string" },
+        "timezone": {
+          "type": "string"
+        },
         "expected_duration_ms": {
           "type": "object",
           "properties": {
-            "baseline": { "type": "integer", "minimum": 1 },
-            "warn_threshold": { "type": "number", "minimum": 1 }
+            "baseline": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "warn_threshold": {
+              "type": "number",
+              "minimum": 1
+            }
           },
           "additionalProperties": false
         },
-        "maintenance_windows": { "type": "array", "items": { "$ref": "#/$defs/maintenanceWindow" } },
-        "blackouts": { "type": "array", "maxItems": 500, "items": { "anyOf": [
-          { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-          { "type": "object", "properties": { "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }, "from": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-                                              "to": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" }, "reason": { "type": "string", "maxLength": 120 } }, "additionalProperties": false } ] } },
-        "slots": { "type": "array", "items": { "$ref": "#/$defs/slot" } }
+        "maintenance_windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/maintenanceWindow"
+          }
+        },
+        "blackouts": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "from": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "to": {
+                    "type": "string",
+                    "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/slot"
+          }
+        }
       },
       "additionalProperties": false
     },
     "errorHandling": {
       "type": "object",
       "properties": {
-        "max_retries": { "type": "integer", "minimum": 0, "maximum": 10 },
-        "network_retry_wait_s": { "type": "number", "minimum": 0 },
-        "backoff_multiplier": { "type": "number", "minimum": 1 },
-        "vpn_tool": { "type": "string" },
-        "skip_on_data_error": { "type": "boolean" },
-        "escalate_after_retries": { "type": "boolean" }
+        "max_retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10
+        },
+        "network_retry_wait_s": {
+          "type": "number",
+          "minimum": 0
+        },
+        "backoff_multiplier": {
+          "type": "number",
+          "minimum": 1
+        },
+        "vpn_tool": {
+          "type": "string"
+        },
+        "skip_on_data_error": {
+          "type": "boolean"
+        },
+        "escalate_after_retries": {
+          "type": "boolean"
+        }
       },
       "additionalProperties": false
     },
     "trigger": {
       "type": "object",
-      "required": ["on_automation"],
+      "required": [
+        "on_automation"
+      ],
       "properties": {
-        "on_automation": { "type": "string" },
-        "on_status": { "enum": ["success", "failed", "partial", "any"] },
-        "slot": { "type": "string" },
-        "params": { "type": "object" }
+        "on_automation": {
+          "type": "string"
+        },
+        "on_status": {
+          "enum": [
+            "success",
+            "failed",
+            "partial",
+            "any"
+          ]
+        },
+        "slot": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object"
+        }
       },
       "additionalProperties": false
     },
     "link": {
       "oneOf": [
-        { "type": "string" },
-        { "type": "object", "required": ["title", "url"], "properties": { "title": { "type": "string" }, "url": { "type": "string" } }, "additionalProperties": false }
+        {
+          "type": "string"
+        },
+        {
+          "type": "object",
+          "required": [
+            "title",
+            "url"
+          ],
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        }
       ]
     },
     "catalog": {
       "type": "object",
       "description": "Portal / governance metadata. Ignored by wrapper-core.",
       "properties": {
-        "summary": { "type": "string", "minLength": 1, "maxLength": 400 },
-        "systems": { "type": "array", "items": { "type": "string" } },
-        "owner_team": { "type": "string" },
-        "data_classification": { "$ref": "#/$defs/classification" },
-        "process_owner": { "type": "string" },
-        "links": { "type": "array", "items": { "$ref": "#/$defs/link" } },
-        "minutes_per_item": { "type": "number", "minimum": 0 },
-        "tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" } }
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "systems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "owner_team": {
+          "type": "string"
+        },
+        "data_classification": {
+          "$ref": "#/$defs/classification"
+        },
+        "process_owner": {
+          "type": "string"
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/link"
+          }
+        },
+        "minutes_per_item": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        }
       },
       "additionalProperties": false
     },
     "automation": {
       "type": "object",
-      "required": ["description", "owner", "status"],
+      "required": [
+        "description",
+        "owner",
+        "status"
+      ],
       "properties": {
-        "description": { "type": "string", "minLength": 1 },
-        "owner": { "type": "string" },
-        "owner_team": { "type": "string" },
-        "systems": { "type": "array", "items": { "type": "string" } },
-        "data_classification": { "$ref": "#/$defs/classification" },
-        "status": { "enum": ["active", "paused"] },
-        "paused_reason": { "type": "string", "maxLength": 300 },
-        "cancellation": {
-          "type": "object", "additionalProperties": false,
-          "required": ["run_id", "requested_at", "expires_at", "reason"],
-          "properties": {
-            "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$" },
-            "requested_at": { "type": "string" }, "expires_at": { "type": "string" },
-            "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner": {
+          "type": "string"
+        },
+        "owner_team": {
+          "type": "string"
+        },
+        "systems": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         },
-        "llm_allowed_classification": { "$ref": "#/$defs/classification" },
-        "rings": { "$ref": "#/$defs/ringMap" },
+        "data_classification": {
+          "$ref": "#/$defs/classification"
+        },
+        "status": {
+          "enum": [
+            "active",
+            "paused"
+          ]
+        },
+        "paused_reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "cancellation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "run_id",
+            "requested_at",
+            "expires_at",
+            "reason"
+          ],
+          "properties": {
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
+            },
+            "requested_at": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 300
+            }
+          }
+        },
+        "llm_allowed_classification": {
+          "$ref": "#/$defs/classification"
+        },
+        "rings": {
+          "$ref": "#/$defs/ringMap"
+        },
         "versions": {
           "type": "object",
-          "patternProperties": { "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$": { "$ref": "#/$defs/versionRecord" } },
+          "patternProperties": {
+            "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$": {
+              "$ref": "#/$defs/versionRecord"
+            }
+          },
           "additionalProperties": false
         },
-        "schedule": { "$ref": "#/$defs/schedule" },
-        "error_handling": { "$ref": "#/$defs/errorHandling" },
-        "notify_on_complete": { "type": "boolean" },
-        "triggers": { "type": "array", "items": { "$ref": "#/$defs/trigger" } },
-        "installers": {
-          "type": "object", "additionalProperties": false,
-          "properties": {
-            "windows": { "type": "object", "additionalProperties": false, "properties": { "x64": { "$ref": "#/$defs/installer" } } },
-            "macos": { "type": "object", "additionalProperties": false, "properties": { "arm64": { "$ref": "#/$defs/installer" }, "x64": { "$ref": "#/$defs/installer" } } }
+        "schedule": {
+          "$ref": "#/$defs/schedule"
+        },
+        "error_handling": {
+          "$ref": "#/$defs/errorHandling"
+        },
+        "notify_on_complete": {
+          "type": "boolean"
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/trigger"
           }
         },
-        "platforms": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["windows", "macos"]}},
-        "catalog": { "$ref": "#/$defs/catalog" }
+        "installers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "windows": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "x64": {
+                  "$ref": "#/$defs/installer"
+                }
+              }
+            },
+            "macos": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "arm64": {
+                  "$ref": "#/$defs/installer"
+                },
+                "x64": {
+                  "$ref": "#/$defs/installer"
+                }
+              }
+            }
+          }
+        },
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "windows",
+              "macos"
+            ]
+          }
+        },
+        "catalog": {
+          "$ref": "#/$defs/catalog"
+        }
       }
     },
     "pipelineStep": {
@@ -285,6 +876,56 @@
             "partial",
             "any"
           ]
+        },
+        "approval_required": {
+          "type": "boolean"
+        },
+        "map_params": {
+          "type": "object",
+          "maxProperties": 20,
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+            }
+          }
+        },
+        "when": {
+          "type": "object",
+          "required": [
+            "path",
+            "op"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 5,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+              }
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "exists"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          }
         }
       },
       "additionalProperties": false
@@ -318,16 +959,131 @@
           "items": {
             "$ref": "#/$defs/pipelineStep"
           }
+        },
+        "require_authenticated_runs": {
+          "type": "boolean"
+        },
+        "output_classification": {
+          "enum": [
+            "internal",
+            "public"
+          ]
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "contains": {
+                  "anyOf": [
+                    {
+                      "required": [
+                        "when"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "approval_required"
+                      ],
+                      "properties": {
+                        "approval_required": {
+                          "const": true
+                        }
+                      }
+                    },
+                    {
+                      "required": [
+                        "map_params"
+                      ],
+                      "properties": {
+                        "map_params": {
+                          "minProperties": 1
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "require_authenticated_runs"
+            ],
+            "properties": {
+              "require_authenticated_runs": {
+                "const": true
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "steps": {
+                "contains": {
+                  "required": [
+                    "map_params"
+                  ],
+                  "properties": {
+                    "map_params": {
+                      "minProperties": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "output_classification"
+            ],
+            "properties": {
+              "output_classification": {
+                "const": "public"
+              }
+            }
+          }
+        }
+      ]
     },
     "installer": {
-      "type": "object", "required": ["version", "url", "sha256", "signed", "verified"], "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "version",
+        "url",
+        "sha256",
+        "signed",
+        "verified"
+      ],
+      "additionalProperties": false,
       "properties": {
-        "version": { "$ref": "#/$defs/semver" }, "url": { "type": "string", "minLength": 1 },
-        "sha256": { "$ref": "#/$defs/sha256" }, "signed": { "type": "boolean" }, "verified": { "type": "boolean" },
-        "qualification_evidence": { "type": "string", "minLength": 1 }, "size": { "type": "integer", "minimum": 1 }
+        "version": {
+          "$ref": "#/$defs/semver"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "qualification_evidence": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        }
       }
     }
   }

@@ -33,7 +33,7 @@ variables:
       elif [ -n "$WRAPPER_CORE_REPO" ]; then git clone --depth 1 "https://gitlab-ci-token:${CI_JOB_TOKEN}@${WRAPPER_CORE_REPO#https://}" "$CI_PROJECT_DIR/.wrapper-core" && WRAPPER_CORE_PATH="$CI_PROJECT_DIR/.wrapper-core";
       else echo "wrapper_core not found: set WRAPPER_CORE_PATH or WRAPPER_CORE_REPO"; exit 1; fi
     fi
-    export PYTHONPATH="$WRAPPER_CORE_PATH:$CI_PROJECT_DIR"
+    export PYTHONPATH="$WRAPPER_CORE_PATH:$CI_PROJECT_DIR:${LOGGING_CORE_PATH:-/opt/automation-builder/automation-logging}"
 
 .mr-or-default:
   rules:
@@ -147,6 +147,7 @@ registry-tests:
 # ---- build + publish ---------------------------------------------------------------------------------------------
 build-portal:
   stage: build
+  resource_group: ops-action
   rules:
     - if: $ACTION
       when: never
@@ -157,7 +158,10 @@ build-portal:
     - *setup
     # operator-queued triggers live on the protected `triggers` branch (so the ops bot never needs push access to main)
     - |
-      if git fetch --depth 1 origin triggers 2>/dev/null; then git show FETCH_HEAD:triggers.json > triggers.json || true; fi
+      if git fetch --depth 1 origin triggers 2>/dev/null; then
+        git show FETCH_HEAD:triggers.json > triggers.json
+        git rev-parse FETCH_HEAD > triggers-head.txt
+      fi
     # optional inputs from sibling projects (installers from the builder, telemetry from the logging pipeline)
     - |
       fetch_artifacts() { # <project-id> <job> <dest>
@@ -166,12 +170,16 @@ build-portal:
           "$CI_API_V4_URL/projects/$1/jobs/artifacts/$CI_DEFAULT_BRANCH/download?job=$2" -o /tmp/art.zip && unzip -o -q /tmp/art.zip -d "$3" || echo "note: no artifacts from project $1 job $2";
       }
       fetch_artifacts "$BUILDER_PROJECT_ID" build-installers .
-      fetch_artifacts "$LOGGING_PROJECT_ID" analytics logging-out
+      fetch_artifacts "$LOGGING_PROJECT_ID" analyze logging-out
+    - |
+      # Recompute from actual archived observations; never trust a claimed verification flag/projection.
+      if [ "$CI_PIPELINE_SOURCE" != "merge_request_event" ] && [ -f triggers-head.txt ]; then
+        EXTRA=""
+        [ -f logging-out/pipeline-observations.json ] && EXTRA="--observations logging-out/pipeline-observations.json"
+        python -m registry pipeline-checkpoint --manifest manifest.yaml --document triggers.json --expected-head-file triggers-head.txt --git --platform gitlab $EXTRA
+      fi
     - |
       ARGS=""
-      [ -f logging-out/signals.json ] && ARGS="$ARGS --signals logging-out/signals.json"
-      [ -d logging-out/runs ] && ARGS="$ARGS --runs logging-out/runs"
-      [ -f logging-out/triggers.json ] && ARGS="$ARGS --extra-triggers logging-out/triggers.json"
       [ -d artifacts ] && ARGS="$ARGS --artifacts artifacts"
       python -m registry build-portal --manifest manifest.yaml --out public $ARGS ${ALLOW_PLACEHOLDERS:+--allow-placeholders}
   artifacts:

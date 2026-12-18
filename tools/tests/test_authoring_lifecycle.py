@@ -108,7 +108,7 @@ if __name__=='__main__':
     assert not (restored/'automations').exists()
     live=work/'live';result=ingest.ingest_dir(logs,live/'archive')
     assert not result['errors'] and result['archived']>=2,result
-    site=work/'site';built=build_site.build(site,registry=registry,live_data=live)
+    site=work/'site';built=build_site.build(site,registry=registry,live_data=live,local_preview=True)
     fleet=json.loads((site/'views/fleet.json').read_text())[''];shell=(site/'index.html').read_text()
     assert all('data-tab="'+tab+'"' in shell for tab in ('home','install','fleet','docs'))
     assert name in fleet and 'studio-authoring' in fleet

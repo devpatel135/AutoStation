@@ -31,6 +31,7 @@ sys.path.insert(0, str(HERE / "site"))
 
 import site_common as sc  # noqa: E402
 from site_common import ROOT, SiteConfig, esc, now_iso, write  # noqa: E402
+import publication
 import site_app, site_docs, site_install, site_landing, site_obs, site_ops  # noqa: E402
 
 from registry import store as reg_store  # noqa: E402
@@ -50,7 +51,7 @@ def sha256_of(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def build_dashboards(out: Path, archive: Path, manifest: Path | None, cfg: SiteConfig, program_cfg: Path | None, now=None) -> dict:
+def build_dashboards(out: Path, archive: Path, manifest: Path | None, cfg: SiteConfig, program_cfg: Path | None, now=None, existing_triggers=None) -> dict:
     """Run the logging pipeline into a temp dir, publish dashboard/ and program/ separately."""
     from automation_logging import pipeline
     old_env = {k: os.environ.get(k) for k in ("AUTOMAGIX_HOME", "AUTOSTATION_LLM_ENDPOINT")}
@@ -60,7 +61,11 @@ def build_dashboards(out: Path, archive: Path, manifest: Path | None, cfg: SiteC
             os.environ["AUTOSTATION_LLM_ENDPOINT"] = "mock://"   # demo diagnoses come from the offline mock model
         try:
             tmp_out = Path(tmp) / "pub"
-            summary = pipeline.build(archive, manifest, Path(tmp) / "state", tmp_out, now, program_config=program_cfg)
+            if existing_triggers and Path(existing_triggers).is_file():
+                tmp_out.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(existing_triggers, tmp_out / "triggers.json")
+            summary = pipeline.build(archive, manifest, Path(tmp) / "state", tmp_out, now, program_config=program_cfg,
+                                     max_llm_calls=5 if cfg.demo else 0)
         finally:
             for k, v in old_env.items():
                 if v is None:
@@ -81,8 +86,13 @@ def build_dashboards(out: Path, archive: Path, manifest: Path | None, cfg: SiteC
 
 def build(out: Path, repo: Path = ROOT, *, registry: Path | None = None, manifest: Path | None = None, demo: bool = False,
           demo_data: Path | None = None, live_data: Path | None = None, github_repo: str | None = None, fetch_installer_sha: bool = False,
-          installer_sha_file: Path | None = None, program_config: Path | None = None, installer_url_template: str | None = None, now=None) -> dict:
+          installer_sha_file: Path | None = None, program_config: Path | None = None, installer_url_template: str | None = None, now=None, local_preview: bool = False,
+          publication_policy: Path | None = None, pipeline_state_out: Path | None = None) -> dict:
     out, repo = Path(out), Path(repo)
+    local_preview = publication.permit_preview(local_preview)
+    publish_policy = publication.load(publication_policy or repo / "components/automation-registry/publication.policy.json")
+    if pipeline_state_out and (out.resolve() == Path(pipeline_state_out).resolve() or out.resolve() in Path(pipeline_state_out).resolve().parents):
+        raise ValueError("Private pipeline state must stay outside the published site")
     if out.exists() and any(out.iterdir()) and not any((out / m).exists() for m in ("status.json", ".nojekyll")):
         raise SystemExit(f"error: --out {out} is not empty and does not look like a site build; refusing to wipe it")
     if out.exists():  # clear the contents, not the directory itself (a dev server or a Windows shell may be sitting in it)
@@ -127,6 +137,21 @@ def build(out: Path, repo: Path = ROOT, *, registry: Path | None = None, manifes
         manifest_path = Path(manifest) if manifest else repo / "components" / "automation-registry" / "manifest.yaml"
         cfg.notes.append("no --registry given: install pages use the source manifest (hashes may be placeholders; run tools/build_registry.py)")
     m = reg_store.load_manifest(manifest_path)
+    display_archive = archive if (cfg.demo or local_preview) else None
+    publish_summary = {'schema_version':1,'telemetry':'local-private' if local_preview else 'none'}
+    private_dashboard = None
+    if archive and not cfg.demo and not local_preview:
+        private_dashboard = tmp_root / 'private-computation'
+        build_dashboards(private_dashboard, archive, data_manifest or manifest_path, cfg, None, now,
+                         existing_triggers=manifest_path.parent / 'triggers.json')
+        if publish_policy['telemetry'] == 'aggregate':
+            publish_summary = publication.aggregate(archive,m,publish_policy,now)
+    elif archive and local_preview:
+        (out / '.autostation-local-preview').write_text('Never publish this local private preview.\n')
+    if registry:
+        control_path = Path(registry) / 'triggers.json'
+        if control_path.is_file():
+            publication.validate_control(m,json.loads(control_path.read_text()))
 
     sc.write_assets(out)
     pages: list[str] = ["index.html"]
@@ -140,8 +165,9 @@ def build(out: Path, repo: Path = ROOT, *, registry: Path | None = None, manifes
         cand = repo / "components" / "automation-logging" / "program.yaml"
         program_cfg = cand if cand.is_file() else None
     dash_info: dict = {}
-    if archive:
-        dash_info = build_dashboards(out, archive, data_manifest or manifest_path, cfg, program_cfg, now)
+    if display_archive:
+        dash_info = build_dashboards(out, display_archive, data_manifest or manifest_path, cfg, program_cfg, now,
+                                     existing_triggers=manifest_path.parent / "triggers.json")
         pages += ["dashboard/index.html", "program/index.html"]
         for e in dash_info.get("errors", []):
             cfg.notes.append(f"dashboard stage {e.get('stage')}: {e.get('error')}")
@@ -199,12 +225,18 @@ def build(out: Path, repo: Path = ROOT, *, registry: Path | None = None, manifes
 
     # ---- operator console (jobs, machines, queues, schedules, audit) --------------------------------------------
     ops_data = None
-    if archive:
+    if display_archive:
         from datetime import datetime, timezone
         from automation_logging import analytics
-        ops_data = analytics.load_archive(archive, now or datetime.now(timezone.utc))
+        ops_data = analytics.load_archive(display_archive, now or datetime.now(timezone.utc))
     pages += site_ops.build_ops(out, cfg, m, ops_data, repo, (out / "registry") if registry else None, now)
     pages += site_obs.build_obs(out, cfg, m, ops_data, now)
+    if not cfg.demo:
+        for relative in ('fleet-status.json','metrics.json'):
+            target = out / relative
+            values = json.loads(target.read_text())
+            values['publication'] = publish_summary
+            write(out,relative,json.dumps(values,sort_keys=True)+'\n')
 
     # ---- landing + 404 + status -------------------------------------------------------------------------------
     have = {}
@@ -213,10 +245,26 @@ def build(out: Path, repo: Path = ROOT, *, registry: Path | None = None, manifes
     site_landing.build_landing(out, m, cfg, set(docs_info["docs"]), have)
     # ---- single-page app: every page above becomes a view of ONE shell with ONE tab bar; old URLs become redirect stubs ---------
     app = site_app.assemble(out, cfg, m, docs_info)
+    if not cfg.demo:
+        fleet_path = out / 'views/fleet.json'
+        fleet_views = json.loads(fleet_path.read_text())
+        fleet_views[''] = publication.note(publish_summary,local_preview) + fleet_views['']
+        write(out,'views/fleet.json',json.dumps(fleet_views))
+        write(out,'publication.json',json.dumps(publish_summary,sort_keys=True)+'\n')
+    if pipeline_state_out:
+        source = (private_dashboard or out) / 'dashboard/triggers.json'
+        if source.is_file():
+            state = json.loads(source.read_text())
+            publication.validate_control(m,state)
+            destination = Path(pipeline_state_out)
+            destination.parent.mkdir(parents=True,exist_ok=True)
+            destination.write_text(json.dumps(state,sort_keys=True)+'\n')
+            destination.chmod(0o600)
     pages = ["index.html", "404.html", "docs/assessment.html"] + [f"views/{t}.json" for t in site_app.TAB_NAMES + list(site_app.LAZY_VIEWS)] + app["stubs"] + [
         p for p in pages if p.startswith("registry/") or p.endswith((".json", ".ps1"))]
     status = {"schema_version": 1, "built_at": cfg.built_at, "build_warnings": list(sc.BUILD_WARNINGS), "commit": cfg.commit, "repo": cfg.repo, "pages_url": cfg.pages_url,
               "mode": "demo" if cfg.demo else ("live" if archive else "no-fleet-data"),
+              "publication": publish_summary,
               "registry": {"manifest_sha256": sha256_of(manifest_path), "automations": len(m.get("automations") or {}),
                            "components": sorted((m.get("components") or {}))},
               "installers": {n: {"url": cfg.installer_url(n), "sha256": s} for n, s in shas.items()},
@@ -239,6 +287,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fetch-installer-sha", action="store_true", default=os.environ.get("AUTOSTATION_FETCH_SHA") == "1",
                     help="read <automation>-setup.exe.sha256 from the installers-latest release at build time")
     ap.add_argument("--installer-sha-file", default=None, help="JSON {automation: sha256} instead of fetching")
+    ap.add_argument("--local-preview", action="store_true", help="Detailed local private preview; forbidden in publishing CI")
+    ap.add_argument("--publication-policy", type=Path)
+    ap.add_argument("--pipeline-state-out", type=Path)
     ap.add_argument("--program-config", default=None)
     a = ap.parse_args(argv)
     st = build(Path(a.out), Path(a.repo), registry=Path(a.registry) if a.registry else None, manifest=Path(a.manifest) if a.manifest else None,
@@ -246,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                github_repo=a.github_repo, fetch_installer_sha=a.fetch_installer_sha,
                installer_sha_file=Path(a.installer_sha_file) if a.installer_sha_file else None,
                program_config=Path(a.program_config) if a.program_config else None,
+               local_preview=a.local_preview,publication_policy=a.publication_policy,pipeline_state_out=a.pipeline_state_out,
                )
     print(f"site built in {a.out}: {len(st['pages'])} page(s), mode {st['mode']}, {st['registry']['automations']} automation(s)")
     for n in st["notes"]:

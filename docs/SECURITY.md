@@ -1,5 +1,28 @@
 # Security model, and where this implementation deliberately differs from the assessment
 
+## Current Git-native delivery boundary
+
+Public installer CI embeds no shared logging or registry credential. Users
+explicitly enroll approved upload access in their native vault or choose their
+current GitHub CLI identity. The existing transport's choice not to fetch does
+**not** make its provider credential write-only: GitHub Contents write access
+can permit reading the same repository. Keep logs private and scope access.
+Revoke credentials embedded in old public installers; code changes cannot erase
+secrets from downloaded binaries. Legacy private-builder credential embedding
+remains available only for controlled deployments.
+
+Explicit device keys sign telemetry in the native vault. Reviewed public-key,
+host-hash, automation and ring scopes plus replay receipts identify enrolled
+sources. Current revocation is rechecked before authenticated pipeline gates.
+Signatures do not prove external business effects. Legacy unsigned records are
+advisory and cannot satisfy those gates. Public Pages publishes aggregate
+telemetry only; detailed local previews and private issues use provider access.
+See [enrollment](LOGGING_ENROLLMENT.md), [device identity](TELEMETRY_IDENTITY.md),
+[publication privacy](PUBLICATION_PRIVACY.md) and [pipeline gates](PIPELINES.md).
+
+The historical SSH deployment details below describe its optional transport,
+not an independent write-only ingestion service or an installer qualification.
+
 ## Trust boundaries
 
 ```
@@ -16,9 +39,9 @@
 
 | Risk | Control |
 |---|---|
-| Stolen **logging key** | Write-only *by construction*: the endpoint never fetches; it pushes orphan commits to new unique `ingest/<ring>/…` refs. GitLab push rules + protected `ingest/*` (no force-push, no delete) bound the blast radius to junk refs. DPAPI-protected at rest, owner-only ACL. |
+| Stolen **logging credential** | Scope the per-user credential to approved private logs; enforce provider branch rules, rotate/revoke it and verify enrolled device signatures. Git upload behavior alone does not remove provider read permissions. Native-vault storage protects at rest under the user profile. |
 | Stolen **read token** | Read-only, scoped to the registry project; Credential Manager storage; rotation with overlap (runbook §4). |
-| Tampered package | Every component/payload zip is verified against the manifest's `sha256` before extraction; the manifest changes only via approved MR. Zip-slip rejected. Installers are code-signed (release builds fail closed without signing). |
+| Tampered package | Every component/payload zip is verified against the manifest's `sha256` before extraction; the manifest changes only via approved MR. Zip-slip rejected. Production signing paths fail closed; unsigned development candidates are explicitly unqualified. |
 | **Prompt injection** via logs / scraped content | `llm_call` separates trusted `prompt` from untrusted `context`; context is delimited, delimiter text neutralised; system prompt declares data-not-instructions; structured output schema-validated before any action; the lint rule AS-09 rejects f-string prompts; the retry classifier fails safe to ESCALATE. Declared limit: delimiting reduces but cannot eliminate injection against a model; therefore **no LLM output is ever used to select an irreversible action without deterministic validation** (e.g. the invoice router re-grounds extracted fields in the source text and routes by fixed rules; browser healing validates selectors and blocks destructive targets; the agent loop gates irreversible clicks behind an explicit parameter). |
 | **PII in LLM context** | `sensitive_keys` redaction before synopsis / retry / CI diagnosis; `data_classification` vs `llm_allowed_classification` gate refuses LLM calls outright when exceeded. |
 | Credentials in payloads | Standard rule AS-01 (static check) + code review; payload zips refuse `*.key`, `*.pem`, `.env`. |
@@ -34,7 +57,7 @@
    If your fleet runs the OpenSSH agent, switching `GitSshTransport` to `ssh-add -` is a small, contained change.
 2. **`Protect-Data` is not a built-in cmdlet.** DPAPI is done with the .NET `ProtectedData` class (installer, PowerShell 5.1) and
    `CryptProtectData` via ctypes (wrapper-core) with a shared fixed entropy — byte-compatible, tested both directions.
-3. **Heartbeat/log reads are push-only.** Because the endpoint key cannot read, trigger delivery uses the *registry's* read channel
+3. **Heartbeat/log reads are push-only.** Trigger delivery uses the *registry's* read channel
    (`triggers.json` published by CI), not the logging repo. The assessment's "poll a shared trigger file in the logging repo"
    would have needed a read key on every endpoint.
 4. **LLM calls from payloads go through a loopback broker** rather than environment variables, so a payload (or a library it
@@ -47,10 +70,12 @@
   platform (wrapper-core, logging, registry, builder logic, automations) is exercised by tests on Windows including real DPAPI
   and Credential Manager round-trips; the NSIS script, Dockerfile, GitLab CI files and the Node framework are statically checked
   but must be run once in your environment (see `docs/VERIFY_IN_YOUR_ENVIRONMENT.md`).
-* **Fleet-wide secret rotation is "overlap + silent reinstall"**, not self-service (runbook §4).
-* **Registry access control (Q7)**: the portal is static Pages; anyone who can open it can download installers. Installers
-  embed the read token and the logging key — treat the *installer artifacts* as sensitive and restrict Pages/artifact access to the
-  intended GitLab group before the pilot grows.
+* **Credential rotation** now includes per-user enrollment and device revocation; existing shared installations still need deliberate migration and remote revocation.
+* **Registry access control (Q7)**: public Pages and installer metadata are public.
+  Public installers contain no shared credential. Keep sensitive metadata out of
+  source/control feeds, classify mapped pipeline values as public and review
+  provider/team access independently. Private builder outputs with explicit legacy
+  embedded credentials must never be published publicly.
 * **Attended/on-demand triggers** go through `triggers.json` + poll slots (minutes of latency), not a tray app, by design.
 * **Prompt-injection residual risk** (see table) — model behaviour cannot be proven; controls are layered so a successful
   injection cannot reach an irreversible action.

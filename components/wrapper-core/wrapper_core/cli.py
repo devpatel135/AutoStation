@@ -10,6 +10,12 @@ from . import __version__
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "logging-enroll":
+        from . import logging_enrollment
+        return logging_enrollment.main(argv[1:])
+    if argv and argv[0] == "telemetry-enroll":
+        from . import telemetry_identity
+        return telemetry_identity.main(argv[1:])
     if argv and argv[0] == "cancel":
         from . import cancellation
         return cancellation.main(argv[1:])
@@ -65,6 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("automation")
     u.add_argument("--keep-shared", action="store_true")
 
+    sub.add_parser("logging-enroll", help="per-user native/gh logging enrollment; public installers contain no token")
+    sub.add_parser("telemetry-enroll", help="explicit local native-vault device key enrollment (public proposal only)")
     sub.add_parser("doctor", help="diagnose this machine/install (read-only, PASS/WARN/FAIL with fixes; --fix applies the safe ones)")
     sub.add_parser("remediate", help="diagnose the latest failure + the install and apply SAFE fixes (--dry-run to preview)")
     sub.add_parser("debug-bundle", help="write a redacted zip of diagnostics for a support ticket")

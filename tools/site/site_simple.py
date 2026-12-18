@@ -26,7 +26,7 @@ SECTIONS = [("problems", "Problems"), ("automations", "Automations"), ("runs", "
             ("schedules", "Schedules"), ("releases", "Releases"), ("admin", "Admin actions"), ("value", "Value")]
 SECTION_IDS = [k for k, _ in SECTIONS]
 
-ADVISORY = ('<p class="advisory" role="note"><b>Advisory data.</b> Numbers come from installed machines and are not authenticated; '
+ADVISORY = ('<p class="advisory" role="note"><b>Advisory data.</b> Legacy records are not authenticated; enrolled device signatures identify sources but do not prove business effects. '
             "treat them as advisory.</p>")
 
 

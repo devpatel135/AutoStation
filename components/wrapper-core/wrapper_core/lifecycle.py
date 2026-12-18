@@ -111,6 +111,16 @@ def uninstall_automation(name: str, paths: Paths | None = None, scheduler: Sched
     paths.status_file(name).unlink(missing_ok=True)
     # 4. shared components + secrets only when nothing else needs them
     if not data["automations"] and purge_shared:
+        from . import telemetry_identity, logging_enrollment
+        if platform_config(paths).get('logging_auth') in ('native','github-cli'):
+            logging_enrollment.forget(paths)
+            report['removed'].append('local logging enrollment')
+        logging_enrollment.cleanup_pending(paths)
+        identity_path=telemetry_identity.device_path(paths)
+        if identity_path.exists():
+            identity=read_json(identity_path,{})
+            telemetry_identity.forget_local(paths,identity.get('device_id'))
+            report['removed'].append('native device telemetry key')
         sched.unregister_heartbeat()
         sched.remove_startup_script()
         for d in (paths.framework, paths.wrapper_core):

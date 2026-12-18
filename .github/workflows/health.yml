@@ -48,10 +48,16 @@ jobs:
           path: health-state
           key: health-state-${{ github.run_id }}
           restore-keys: health-state-
+      - name: Restore hash-only telemetry replay receipts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: telemetry-replay.sqlite
+          key: telemetry-health-${{ github.run_id }}
+          restore-keys: telemetry-health-
       - name: Fetch the live run logs (private logs repo, branch ingest)
         id: logs
         env:
-          # read-only token preferred (LOGS_READ_TOKEN); the installer's read/write token is the fallback
+          # read-only token preferred (LOGS_READ_TOKEN); the legacy CI credential is the fallback
           LOGGING_TOKEN: ${{ secrets.LOGS_READ_TOKEN || secrets.LOGGING_TOKEN }}
         run: |
           if [ -z "$LOGGING_TOKEN" ]; then
@@ -77,12 +83,13 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}/components/wrapper-core
         run: |
           mkdir -p "$GITHUB_WORKSPACE/health-state" "$GITHUB_WORKSPACE/health-out"
-          python -m automation_logging ingest --source dir --from "$GITHUB_WORKSPACE/../logs" --out "$GITHUB_WORKSPACE/health-out/archive"
+          python -m automation_logging ingest --source dir --from "$GITHUB_WORKSPACE/../logs" --out "$GITHUB_WORKSPACE/health-out/archive" --manifest ../automation-registry/manifest.yaml --replay-state "$GITHUB_WORKSPACE/telemetry-replay.sqlite"
           python -m automation_logging analyze --archive "$GITHUB_WORKSPACE/health-out/archive" \
             --manifest "$GITHUB_WORKSPACE/components/automation-registry/manifest.yaml" \
             --state "$GITHUB_WORKSPACE/health-state" --out "$GITHUB_WORKSPACE/health-out/report.json"
       - name: Sync the ops-signal issues
         if: ${{ steps.analyze.outcome == 'success' }}
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: python tools/ops_issues.py sync --signals health-out/report.json --live-data-ok --max-new 5 --max-open 50 --min-severity high
+          GITHUB_TOKEN: ${{ secrets.OPS_ISSUES_TOKEN || github.token }}
+          OPS_ISSUE_REPO: ${{ vars.AUTOSTATION_OPS_ISSUES_REPOSITORY || github.repository }}
+        run: python tools/ops_issues.py sync --repo "$OPS_ISSUE_REPO" --require-private-repo --signals health-out/report.json --live-data-ok --max-new 5 --max-open 50 --min-severity high

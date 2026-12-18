@@ -4,12 +4,10 @@ name: site
 # deploys it to GitHub Pages. It also publishes the registry (manifest.yaml + artifacts) that installed machines self-heal from:
 #   https://<owner>.github.io/<repo>/registry/
 #
-# LIVE DATA: the dashboards are built from the real run logs that installed automations push to the private logs repo
-# <owner>/AutoStation-logs (branch `ingest`). That needs the repository secret LOGGING_TOKEN (a fine-grained PAT, contents
-# read+write on the logs repo only; see docs/LIVE_LOGGING.md). Every 30 minutes and after every release/installer build
-# this workflow ingests the logs, recomputes the compliance signals and republishes. Without the secret the dashboards show
-# an honest "waiting for the first run" state - never demo data.
-# NOTE: GitHub Pages sites are public; run logs contain host names, user hashes and automation events (never secrets).
+# LIVE DATA: a CI-only LOGS_READ_TOKEN (legacy LOGGING_TOKEN fallback) reads the private
+# ingest branch. Public Pages exposes aggregate counts/freshness, never detailed
+# operational dashboards. Users enroll upload access separately after installation.
+# Missing data produces an honest waiting state; no synthetic data is published.
 on:
   push:
     branches: [main]
@@ -33,13 +31,17 @@ concurrency:
 jobs:
   build:
     timeout-minutes: 20
-    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success') }}
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
     env:
       GH_TOKEN: ${{ github.token }}
       LOG_REPO: ${{ vars.AUTOSTATION_LOG_REPO || format('{0}/AutoStation-logs', github.repository_owner) }}
-      # a read-only token is preferred when you create one (LOGS_READ_TOKEN); the installer's write token is the fallback
+      # a read-only token is preferred when you create one (LOGS_READ_TOKEN); the legacy CI read credential is the fallback
       LOGGING_TOKEN: ${{ secrets.LOGS_READ_TOKEN || secrets.LOGGING_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,23 +85,15 @@ jobs:
           URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if git clone --quiet --depth 1 --branch triggers "$URL" ../tr 2>/dev/null && [ -f ../tr/components/automation-registry/triggers.json ]; then
             cp ../tr/components/automation-registry/triggers.json registry-out/triggers.json
+            git -C ../tr rev-parse HEAD > triggers-head.txt
             echo "overlaid triggers.json from the triggers branch"
           fi
-      - name: Sign the registry manifest (Ed25519; skipped until the REGISTRY_SIGNING_SEED secret exists)
-        if: ${{ steps.registry.outcome == 'success' }}
-        env:
-          REGISTRY_SIGNING_SEED: ${{ secrets.REGISTRY_SIGNING_SEED }}
-          SIGN_SEQ: ${{ github.run_number }}
-        run: |
-          if [ -n "$REGISTRY_SIGNING_SEED" ]; then
-            # a re-run of an old workflow run must not re-sign an OLDER manifest with a fresh signed_at (that would defeat rollback protection)
-            HEAD_SHA="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
-            if [ -z "$HEAD_SHA" ] || [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
-              echo "::error title=stale run::this run is for ${GITHUB_SHA} but main is at ${HEAD_SHA:-unknown}; refusing to sign or deploy. A newer run covers it."
-              exit 1
-            fi
-          fi
-          python tools/sign_registry.py --registry-dir registry-out
+      - name: Restore hash-only telemetry replay receipts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: telemetry-replay.sqlite
+          key: telemetry-site-${{ github.run_id }}
+          restore-keys: telemetry-site-
       - name: Fetch the live run logs (private logs repo, branch ingest)
         id: logs
         run: |
@@ -125,7 +119,7 @@ jobs:
         run: |
           mkdir -p live
           cp ../automation-registry/manifest.yaml live/manifest.yaml
-          if ! python -m automation_logging ingest --source dir --from "$GITHUB_WORKSPACE/../logs" --out live/archive > ingest.log 2>&1; then
+          if ! python -m automation_logging ingest --source dir --from "$GITHUB_WORKSPACE/../logs" --out live/archive --manifest ../automation-registry/manifest.yaml --replay-state "$GITHUB_WORKSPACE/telemetry-replay.sqlite" > ingest.log 2>&1; then
             echo "::warning title=live ingest failed::$(tail -c 700 ingest.log | tr '\n' ' ')"
             exit 1
           fi
@@ -133,6 +127,34 @@ jobs:
         working-directory: components/automation-logging
         env:
           PYTHONPATH: ${{ github.workspace }}/components/wrapper-core
+      - name: Checkpoint durable pipeline state before signing and publication
+        if: ${{ steps.registry.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OPS_BOT_TOKEN: ${{ secrets.OPS_BOT_TOKEN }}
+          INGEST_OUTCOME: ${{ steps.ingest.outcome }}
+          CHECKPOINT_PATH: components/automation-registry/triggers.json
+        run: |
+          if [ -f triggers-head.txt ]; then
+            ARCHIVE_OPT=""
+            if [ "$INGEST_OUTCOME" = success ]; then ARCHIVE_OPT="--archive components/automation-logging/live/archive"; fi
+            python tools/pipeline_checkpoint.py --manifest registry-out/manifest.yaml --document registry-out/triggers.json --expected-head-file triggers-head.txt --checkpoint-path "$CHECKPOINT_PATH" --platform github --publish $ARCHIVE_OPT
+          fi
+      - name: Sign the registry manifest (Ed25519; skipped until the REGISTRY_SIGNING_SEED secret exists)
+        if: ${{ steps.registry.outcome == 'success' }}
+        env:
+          REGISTRY_SIGNING_SEED: ${{ secrets.REGISTRY_SIGNING_SEED }}
+          SIGN_SEQ: ${{ github.run_number }}
+        run: |
+          if [ -n "$REGISTRY_SIGNING_SEED" ]; then
+            # a re-run of an old workflow run must not re-sign an OLDER manifest with a fresh signed_at (that would defeat rollback protection)
+            HEAD_SHA="$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)"
+            if [ -z "$HEAD_SHA" ] || [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+              echo "::error title=stale run::this run is for ${GITHUB_SHA} but main is at ${HEAD_SHA:-unknown}; refusing to sign or deploy. A newer run covers it."
+              exit 1
+            fi
+          fi
+          python tools/sign_registry.py --registry-dir registry-out
       - name: Build the site (with the live data)
         id: site_live
         if: ${{ steps.ingest.outcome == 'success' }}
@@ -154,7 +176,7 @@ jobs:
           python tools/build_site.py $ARGS
           if [ "${{ steps.logs.outputs.live }}" = "true" ]; then echo "::warning title=live data skipped::the live-data steps failed; the site was built without them"; fi
       - name: Check the generated site (links, install pages)
-        run: python tools/check_site.py site
+        run: python tools/check_site.py site --for-publish
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

@@ -34,6 +34,7 @@ def authoring_body() -> str:
 <details class="more" id="local-project-editor"><summary>Import, edit and export a local project</summary><div class="ibody">
 <p>Only registered projects under <code>~/autostation-projects</code> are editable here. Import a source ZIP containing <code>automation.yaml</code> at its root. Import never runs code or installs dependencies. Changes stay local until you submit them through your existing GitHub review workflow.</p>
 <div class="field"><label for="authoring-import-file">Python/Node source ZIP (up to 700 KB compressed)</label><input id="authoring-import-file" type="file" accept=".zip,application/zip"></div>
+<label for="authoring-import-digest">Reviewed draft ZIP SHA-256 (optional for first import; required to verify a team handoff)</label><input id="authoring-import-digest" autocomplete="off" maxlength="64">
 <button class="btn" id="authoring-import" type="button" disabled>Import source ZIP</button>
 <button class="btn" id="authoring-project-refresh" type="button" disabled>Refresh local projects</button>
 <div class="field"><label for="authoring-project">Registered local project</label><select id="authoring-project"><option value="">Choose a project</option></select></div>
@@ -42,6 +43,27 @@ def authoring_body() -> str:
 <p class="sub" id="authoring-project-revision">Load a registered project before editing.</p>
 <button class="btn primary" id="authoring-project-save" type="button" disabled>Save local file</button>
 <button class="btn" id="authoring-project-export" type="button" disabled>Export reviewed source ZIP</button>
+<details class="more"><summary>Record and test reviewed source locally</summary><div class="ibody">
+<p>Recorder opens a new disposable browser profile. Sign in yourself; existing browser sessions and native credentials are not imported. Typed values and URL paths/queries are omitted from the generated draft. Review selectors and configure placeholders before testing.</p>
+<label for="authoring-record-name">New automation name</label><input id="authoring-record-name" value="automation-recorded" autocomplete="off">
+<label for="authoring-record-url">HTTPS start URL (no credentials, query or fragment)</label><input id="authoring-record-url" type="url" autocomplete="off">
+<label for="authoring-record-channel">Installed browser</label><select id="authoring-record-channel"><option value="msedge">Microsoft Edge</option><option value="chrome">Google Chrome</option><option value="chromium">Playwright Chromium</option></select>
+<label><input id="authoring-record-confirm" type="checkbox">Open the browser and record my actions for up to 10 minutes. I will review generated source before sharing.</label>
+<button class="btn" id="authoring-record-start" type="button" disabled>Start browser recorder</button>
+<p>Run uses the existing wrapper lifecycle in a disposable test profile. This executes reviewed source with your OS account permissions; it is not an OS sandbox. No dependency installation or installed-profile credential enrollment occurs. Dry-run behavior depends on the source honoring dry-run guards.</p>
+<label for="authoring-execute-mode">Lifecycle mode</label><select id="authoring-execute-mode"><option value="dry-run">Dry-run</option><option value="run">Run (may change target systems)</option></select>
+<label for="authoring-execute-timeout">Maximum payload duration (1–120 seconds)</label><input id="authoring-execute-timeout" type="number" min="1" max="120" value="60">
+<label><input id="authoring-execute-confirm" type="checkbox">I reviewed and trust all source and dependencies, and authorize this local execution and any target-system effects.</label>
+<button class="btn" id="authoring-execute-start" type="button" disabled>Run reviewed local lifecycle</button>
+<button class="btn" id="authoring-job-refresh" type="button" disabled>Refresh job outcome</button>
+<button class="btn" id="authoring-job-cancel" type="button" disabled>Stop local job</button>
+<pre id="authoring-job-output" tabindex="0"></pre>
+<p class="sub">Only one authoring job runs at a time. Stop cannot undo external changes. Raw output, arbitrary results and temporary browser profiles are discarded; only safe status and counts are shown. Job summaries last for this companion session.</p>
+<label for="authoring-dependencies">Reviewed dependency declarations (exact versions; metadata only)</label><textarea id="authoring-dependencies" rows="5" spellcheck="false">{"schema_version":1,"python":{},"node":{}}</textarea>
+<button class="btn" id="authoring-dependencies-save" type="button" disabled>Save declarations without installing</button>
+<label for="authoring-project-assets">Passive data assets</label><pre id="authoring-project-assets" tabindex="0"></pre>
+<p class="sub">ZIP imports support existing text assets and bounded static 8-bit PNG files beneath assets/. PNG metadata/animation and executable archives are refused. Asset size/digest manifest is included in deterministic exports. Optional autostation.dependencies.json declares exact Python/Node versions for manual review only; nothing is installed automatically. Transfer an exported ZIP plus its SHA-256 through your existing reviewed repository for immutable team drafts; import creates a new local project and never overwrites an existing draft. This is not simultaneous editing.</p>
+</div></details>
 <details class="more"><summary>Connections and non-secret defaults</summary><div class="ibody">
 <p>Credentials stay in the current OS account's native vault. Exported source contains references only. Source setup does not enroll an installed automation's runtime profile.</p>
 <label for="authoring-connection-alias">Connection alias</label><input id="authoring-connection-alias" autocomplete="off">
@@ -66,7 +88,7 @@ def authoring_body() -> str:
 <label for="authoring-handoff-branch">New codex/ branch</label><input id="authoring-handoff-branch" autocomplete="off">
 <button class="btn" id="authoring-handoff-prepare" type="button" disabled>Prepare manual draft PR commands</button>
 <pre id="authoring-handoff-output" tabindex="0"></pre></div></details>
-<p class="sub">Exports omit local caches, Git metadata and dependency folders; known secret files, private keys and dependency install hooks are refused. Review all source for confidential data before sharing. Binary assets and arbitrary archives are not supported.</p>
+<p class="sub">Exports omit local caches, Git metadata and dependency folders; known secret files, private keys and dependency install hooks are refused. Review all source for confidential data before sharing. Only the documented passive data formats are supported; arbitrary executable archives are refused.</p>
 </div></details>
 <p class="sub">Your LLM endpoint must be configured for the design chain. API-based scaffolding and recorder commands remain available from <a href="#/docs/GETTING_STARTED">Getting started</a>.</p>
 </div></details>'''

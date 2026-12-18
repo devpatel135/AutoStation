@@ -37,7 +37,7 @@ def test_template_lists_missing_accountability_and_policy_instead_of_guessing_us
 
 
 def test_private_logs_dont_make_public_dashboard_private():
-    value=configured(); value.update(live_telemetry=True,pages_visibility='public',logs_repository='example-team/private-logs',secret_names=['LOGGING_TOKEN','LOGS_READ_TOKEN'])
+    value=configured(); value.update(live_telemetry=True,telemetry_publication='detailed',pages_visibility='public',logs_repository='example-team/private-logs',secret_names=['LOGGING_TOKEN','LOGS_READ_TOKEN'])
     result=plan.report(value)
     assert not result['local_configuration_valid']
     assert any(r['field']=='pages_visibility' and r['status']=='invalid' for r in result['issues'])

@@ -1110,8 +1110,28 @@ function convert(codegenText, opts = {}) {
   const statements = splitStatements(body);
   if (!statements.length) throw new Error('no recorded actions found in the codegen output');
   const model = buildModel(statements, { url: opts.url });
+  if (opts.privateInputs) {
+    // The local authoring UI uses a fresh browser profile and never persists typed input,
+    // unsupported raw code, assertions, or URL query/fragment data in generated source.
+    for (const p of model.params) {
+      if (p.name === 'start_url') { try { p.default = new URL(p.default).origin + '/'; } catch (_) { p.default = null; } }
+      else { p.default = null; p.sensitive = true; p.source = 'private recorded input'; }
+    }
+    model.steps = model.steps.map((step) => {
+      if (step.kind === 'goto') {
+        let origin; try { origin = new URL(step.desc).origin; } catch (_) { return {kind:'sensitive',desc:'navigation requires review',line:step.line}; }
+        return {...step, urlExpr: jsStr(origin + '/'), desc: origin + '/', origin};
+      }
+      if (['sensitive', 'keyboard', 'todo', 'comment', 'waitForURL'].includes(step.kind) || step.paramName ||
+          (step.kind === 'action' && ['fill','type','press','selectOption','setInputFiles'].includes(step.method))) {
+        return {kind:'sensitive',desc:'private recorded input or unsupported step; configure explicitly',line:step.line};
+      }
+      return step;
+    });
+    model.warnings = ['Private-input recording: typed values and URL paths/queries were omitted. Review selectors for confidential data, configure input steps explicitly, and test before sharing.'];
+  }
   const firstGoto = model.steps.find((s) => s.kind === 'goto');
-  const url = opts.url || (firstGoto && firstGoto.desc) || '';
+  const url = opts.privateInputs ? ((firstGoto && firstGoto.desc) || '') : (opts.url || (firstGoto && firstGoto.desc) || '');
   const stamp = (opts.now ? new Date(opts.now) : new Date()).toISOString();
   const main = renderMain(model, { name, url, stamp });
   const files = {

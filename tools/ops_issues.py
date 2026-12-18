@@ -449,6 +449,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         sp.add_argument("--repo", default="")
         sp.add_argument("--dry-run", action="store_true")
     s = sub.choices["sync"]
+    s.add_argument("--require-private-repo", action="store_true", help="Refuse detailed operational issue sync unless provider confirms a private repository")
     s.add_argument("--signals", required=True)
     s.add_argument("--max-new", type=int, default=5)
     s.add_argument("--min-severity", choices=SEVERITIES, default="low", help="only open issues at or above this severity")
@@ -466,6 +467,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     gh = _github(args) if not args.dry_run or os.environ.get("GITHUB_TOKEN") else None
     if gh is None:
         raise SystemExit("dry-run still needs GITHUB_TOKEN to read the existing issues")
+    if getattr(args,"require_private_repo",False):
+        code, metadata = gh.request("GET", "/repos/" + gh.repo)
+        if code != 200 or not isinstance(metadata,dict) or metadata.get("private") is not True:
+            print("::notice::Operational issue synchronization withheld: destination privacy is not confirmed")
+            return 0
     now = datetime.now(timezone.utc)
     site = _site_url(gh.repo)
     issues = gh.list_ops_issues()

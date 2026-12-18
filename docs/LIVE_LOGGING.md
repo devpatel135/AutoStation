@@ -1,5 +1,10 @@
 # Live logging: how every run is captured, and the one-time setup
 
+> Current public installers contain no shared credentials and log locally until
+> [per-user enrollment](LOGGING_ENROLLMENT.md). Public Pages shows aggregates;
+> [private detailed views](PUBLICATION_PRIVACY.md) use current-user provider access.
+> Older connected-installer instructions below describe legacy private deployment.
+
 ## What is captured
 
 Every time an installed automation runs, wrapper-core records and ships (over HTTPS, no git/ssh needed):

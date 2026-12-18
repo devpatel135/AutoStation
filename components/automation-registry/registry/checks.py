@@ -49,7 +49,22 @@ def load_schema() -> dict:
 
 
 def schema_errors(m: dict) -> list[str]:
-    return jsonschema_lite.validate(m, load_schema())
+    errors=jsonschema_lite.validate(m,load_schema())
+    # Editor JSON Schema conditionals express this too; the dependency-free lite
+    # validator intentionally uses the same bounded contract instead of general expressions.
+    from wrapper_core.pipelines import validate_options
+    pipelines=m.get('pipelines') if isinstance(m,dict) else None
+    if isinstance(pipelines,dict):
+        for name,definition in pipelines.items():
+            if not isinstance(definition,dict) or not isinstance(definition.get('steps'),list):
+                continue
+            for index,step in enumerate(definition['steps']):
+                if isinstance(step,dict):
+                    try:
+                        validate_options(definition,step,index)
+                    except (ValueError,TypeError) as exc:
+                        errors.append(f'pipeline {name} step {index}: {exc}')
+    return errors
 
 
 def is_placeholder(sha: str | None) -> bool:
@@ -98,6 +113,13 @@ def validate_all(m: dict, *, allow_placeholders: bool = False, artifacts_dir: Pa
                 validate_pipeline(m, name, definition)
             except (OpError, TypeError, ValueError, KeyError) as exc:
                 rep.errors.append(f"pipeline {name}: {exc}")
+    from .device_policy import validate as validate_devices
+    rep.errors.extend(validate_devices(m))
+    decisions = m.get('pipeline_decisions') or {}
+    if isinstance(decisions, dict):
+        for key, decision in decisions.items():
+            if isinstance(decision, dict) and key != f"{decision.get('pipeline_run')}:{decision.get('step')}":
+                rep.errors.append('pipeline decision key does not bind its exact run/step')
     if artifacts_dir is not None:
         _check_artifacts(m, Path(artifacts_dir), rep)
     if strict:

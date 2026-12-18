@@ -334,7 +334,7 @@ def preview(m: dict, fn, *args, **kwargs) -> tuple[OpResult, str, str]:
 
 # ---- reviewed authoring operations ---------------------------------------------------------------
 _EDIT_FIELDS = {"description", "owner", "owner_team", "catalog", "systems", "data_classification", "schedule", "platforms"}
-_PIPELINE_FIELDS = {"model", "enabled", "description", "owner", "steps"}
+_PIPELINE_FIELDS = {"model", "enabled", "description", "owner", "steps", "require_authenticated_runs", "output_classification"}
 
 
 def _refuse(condition, message):
@@ -406,11 +406,13 @@ def validate_pipeline(m, target, definition):
     _refuse(type(definition.get("enabled", False)) is bool, "pipeline enabled must be a boolean")
     _refuse(isinstance(definition.get("description"), str) and 1 <= len(definition["description"]) <= 500, "pipeline description must have 1–500 characters")
     _refuse(isinstance(definition.get("owner"), str) and EMAIL_RE.fullmatch(definition["owner"]), "pipeline owner must be an email address")
+    _refuse(type(definition.get('require_authenticated_runs', False)) is bool, 'require_authenticated_runs must be boolean')
+    _refuse(definition.get('output_classification', 'internal') in ('internal', 'public'), 'invalid output_classification')
     steps = definition.get("steps")
     _refuse(isinstance(steps, list) and 2 <= len(steps) <= 4, "event-chain pipelines need 2–4 steps")
     normalized, names, rings = [], set(), set()
-    for step in steps:
-        _refuse(isinstance(step, dict) and not (set(step) - {"automation", "ring", "slot", "params", "on_status"}), "unknown pipeline step fields")
+    for index, step in enumerate(steps):
+        _refuse(isinstance(step, dict) and not (set(step) - {"automation", "ring", "slot", "params", "on_status", "when", "map_params", "approval_required"}), "unknown pipeline step fields")
         name = step.get("automation")
         _refuse(isinstance(name, str) and NAME_RE.fullmatch(name), "invalid automation reference")
         _refuse(name not in names, "pipeline loops/repeated automations are not supported")
@@ -430,10 +432,15 @@ def validate_pipeline(m, target, definition):
         _refuse(all(isinstance(k, str) and len(k) <= 64 and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", k) and
                     (v is None or type(v) in (str, int, float, bool)) and (not isinstance(v, float) or math.isfinite(v)) and
                     len(str(v)) <= 200 for k, v in params.items()), "pipeline params must have safe names and bounded finite scalar values")
-        normalized.append({"automation": name, "ring": ring, "slot": slot, "params": copy.deepcopy(params), "on_status": status})
+        from wrapper_core.pipelines import validate_options
+        try:
+            options = validate_options(definition, step, index)
+        except ValueError as exc:
+            raise OpError(str(exc)) from exc
+        normalized.append({"automation": name, "ring": ring, "slot": slot, "params": copy.deepcopy(params), "on_status": status, **copy.deepcopy(options)})
     _refuse(len(rings) == 1, "pipeline steps must use the same ring")
     return {"model": "event-chain", "enabled": definition.get("enabled", False), "description": definition["description"],
-            "owner": definition["owner"], "steps": normalized}
+            "owner": definition["owner"], "steps": normalized, **{k: definition[k] for k in ("require_authenticated_runs", "output_classification") if k in definition}}
 
 
 def save_pipeline(m, target, params, reason):
@@ -460,6 +467,7 @@ def run_pipeline(m, target, reason, params, doc, actor):
     definition = validate_pipeline(m, target, (m.get("pipelines") or {}).get(target))
     _refuse(definition["enabled"], "pipeline is disabled; enable it through a reviewed registry change")
     _refuse(not params, "pipeline-run does not accept parameter overrides; edit the reviewed definition")
+    _refuse(len(doc.get("pipeline_runs") or {}) < 500, "pipeline checkpoint capacity reached; archive/prune old runs before starting more")
     first = definition["steps"][0]
     _refuse(not (m.get("fleet") or {}).get("paused"), "fleet is paused")
     result = add_trigger(doc, m, first["automation"], first["slot"], first["params"],
@@ -467,10 +475,38 @@ def run_pipeline(m, target, reason, params, doc, actor):
     result.extra["trigger"].update({"pipeline": target, "pipeline_run": uuid.uuid4().hex, "pipeline_step": 0,
                                     "ring": first["ring"], "depth": 0,
                                     "pipeline_digest": wc_manifest.pipeline_digest(m, target)})
+    run_id = result.extra['trigger']['pipeline_run']
+    doc.setdefault('pipeline_runs', {})[run_id] = {
+        'pipeline': target, 'digest': result.extra['trigger']['pipeline_digest'], 'status': 'running', 'step': 0,
+        'created_at': result.extra['trigger']['created_at'], 'updated_at': result.extra['trigger']['created_at'],
+        'steps': {'0': {'status': 'queued', 'trigger_id': result.extra['trigger']['id']}}}
     result.action, result.target = "pipeline-run", target
     result.mr_title = f"registry: run pipeline {target}"
     result.detail = reason
     return result
+
+
+def decide_pipeline(m, target, params, reason, doc, principal, decision):
+    from wrapper_core.pipelines import decision_for
+    reason = clean_reason(reason, required=True)
+    _refuse(isinstance(principal, str) and re.fullmatch(r'(github|gitlab):[A-Za-z0-9][A-Za-z0-9_.@-]{0,100}', principal),
+            'pipeline decisions require trusted provider CI identity')
+    definition = validate_pipeline(m, target, (m.get('pipelines') or {}).get(target))
+    run_id, step, digest = params.get('pipeline_run'), params.get('step'), params.get('digest')
+    _refuse(isinstance(run_id, str) and re.fullmatch(r'[0-9a-f]{32}', run_id) and type(step) is int and 1 <= step < len(definition['steps']), 'invalid exact pipeline run/step')
+    _refuse(isinstance(digest, str) and digest == wc_manifest.pipeline_digest(m, target), 'pipeline definition/releases changed; start a new run')
+    state = (doc or {}).get('pipeline_runs', {}).get(run_id)
+    _refuse(isinstance(state, dict) and state.get('pipeline') == target and state.get('digest') == digest
+            and state.get('status') == 'waiting_approval' and state.get('next_step') == step,
+            'exact waiting approval gate not found in protected checkpoint')
+    _refuse(definition['steps'][step].get('approval_required') is True, 'step has no approval gate')
+    _refuse(not decision_for(m, target, run_id, step, digest), 'approval gate already decided')
+    _refuse(len(m.get('pipeline_decisions') or {}) < 500, 'pipeline decision retention limit reached; archive old reviewed decisions')
+    m.setdefault('pipeline_decisions', {})[f'{run_id}:{step}'] = {
+        'pipeline': target, 'pipeline_run': run_id, 'step': step, 'digest': digest, 'decision': decision,
+        'actor': principal, 'reason': reason, 'decided_at': now_iso()}
+    return OpResult('pipeline-' + decision, target, [f'{decision} exact pipeline run {run_id} step {step}; effective after reviewed merge'],
+                    f'registry: {decision} pipeline {target}', reason)
 
 
 # ---- dispatcher shared by the CLI `ops-action` command, the CI job and the admin panel precompute -------------
@@ -479,14 +515,16 @@ ACTION_PARAMS = {
     "new-automation": {"owner", "description", "owner_team", "classification", "platforms"},
     "edit-automation": _EDIT_FIELDS,
     "upsert-pipeline": _PIPELINE_FIELDS, "delete-pipeline": set(), "pipeline-run": set(),
+    "device-enroll": {"public_key", "host", "automations", "rings"}, "device-revoke": set(),
     "cancel-run": {"run_id"},
+    "pipeline-approve": {"pipeline_run", "step", "digest"}, "pipeline-reject": {"pipeline_run", "step", "digest"},
     "promote": {"to", "version"}, "rollback": {"ring", "to"}, "trigger-add": {"slot", "params"},
 }
-MANIFEST_ACTIONS = {"cancel-run", "new-automation", "edit-automation", "upsert-pipeline", "delete-pipeline", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "promote", "rollback"}
+MANIFEST_ACTIONS = {"device-enroll", "device-revoke","pipeline-approve", "pipeline-reject", "cancel-run", "new-automation", "edit-automation", "upsert-pipeline", "delete-pipeline", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "promote", "rollback"}
 
 
 def apply_action(m: dict, action: str, target: str, reason: str = "", params: dict | None = None,
-                 triggers_doc: dict | None = None, actor: str | None = None) -> OpResult:
+                 triggers_doc: dict | None = None, actor: str | None = None, approval_principal: str | None = None) -> OpResult:
     params = params or {}
     if action not in ACTION_PARAMS:
         raise OpError(f"unknown action {action!r}; allowed: {', '.join(sorted(ACTION_PARAMS))}")
@@ -497,6 +535,9 @@ def apply_action(m: dict, action: str, target: str, reason: str = "", params: di
         return (fleet_pause if action == "fleet-pause" else fleet_resume)(m, reason)
     if not NAME_RE.match(target or ""):
         raise OpError(f"invalid target {target!r}")
+    if action in ('device-enroll', 'device-revoke'):
+        from .device_policy import apply
+        return apply(m, action, target, reason, params)
     if action == "new-automation":
         return create_automation(m, target, params, reason)
     if action == "edit-automation":
@@ -505,6 +546,8 @@ def apply_action(m: dict, action: str, target: str, reason: str = "", params: di
         return save_pipeline(m, target, params, reason)
     if action == "delete-pipeline":
         return delete_pipeline(m, target, reason)
+    if action in ('pipeline-approve', 'pipeline-reject'):
+        return decide_pipeline(m, target, params, reason, triggers_doc, approval_principal, action[len('pipeline-'):])
     if action == "pipeline-run":
         if triggers_doc is None:
             raise OpError("pipeline-run requires the protected trigger document")

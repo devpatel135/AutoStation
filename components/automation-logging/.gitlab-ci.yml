@@ -73,11 +73,17 @@ test:
 
 ingest:
   stage: ingest
+  cache:
+    key: telemetry-receipts-protected-v1
+    paths: [.telemetry/receipts.sqlite]
+    policy: pull-push
+  resource_group: telemetry-ingest
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web"
   script:
     - *archive_pull
-    - python -m automation_logging ingest --source git --remote "https://oauth2:${INGEST_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" --out data/archive
+    - curl --fail --silent --header "PRIVATE-TOKEN: $REGISTRY_READ_TOKEN" "$REGISTRY_URL/manifest.yaml" -o manifest.yaml
+    - python -m automation_logging ingest --source git --remote "https://oauth2:${INGEST_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git" --out data/archive --manifest manifest.yaml --replay-state .telemetry/receipts.sqlite
     - *archive_push
 
 analyze:
@@ -92,10 +98,13 @@ analyze:
     - curl --fail --silent --header "PRIVATE-TOKEN: $REGISTRY_READ_TOKEN" "$REGISTRY_URL/manifest.yaml" -o manifest.yaml
     - python -m automation_logging analyze --archive data/archive --manifest manifest.yaml --state data/state --out report.json
     - python -m automation_logging diagnose --archive data/archive --manifest manifest.yaml --state data/state --signals report.json --max-calls 20
-    - python -m automation_logging triggers --archive data/archive --manifest manifest.yaml --out public/triggers.json --requests requests
+    - curl --fail --silent --header "PRIVATE-TOKEN: $REGISTRY_READ_TOKEN" "$REGISTRY_URL/triggers.json" -o registry-triggers.json
+    - python -m automation_logging triggers --archive data/archive --manifest manifest.yaml --out data/state/pipeline_triggers.json --base-document registry-triggers.json --requests requests --observations-out pipeline-observations.json
+    - mkdir -p public && cp data/state/pipeline_triggers.json public/triggers.json
     - *archive_push
   artifacts:
-    paths: [report.json, manifest.yaml, public/triggers.json]
+    access: developer
+    paths: [report.json, manifest.yaml, public/triggers.json, pipeline-observations.json]
     expire_in: 2 days
 
 alert:
@@ -119,7 +128,7 @@ pages:
   needs: [analyze, alert]
   script:
     - *archive_pull
-    - python -m automation_logging dashboard --report report.json --archive data/archive --out public
+    - python -m automation_logging publish-aggregate --archive data/archive --manifest manifest.yaml --out public
   artifacts:
     paths: [public]
 

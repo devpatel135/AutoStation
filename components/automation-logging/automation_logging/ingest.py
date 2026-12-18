@@ -12,6 +12,7 @@ fails validation is quarantined under ``<archive>/_rejected/`` instead of being 
 from __future__ import annotations
 
 import base64
+import contextlib
 import binascii
 import hashlib
 import json
@@ -122,7 +123,7 @@ def _reject(archive: Path, ref: str, raw: bytes, reason: str, stats: dict) -> No
         "".join(c if c.isprintable() else "?" for c in f"{ref[:200]}: {reason}") + chr(10), encoding="utf-8")
 
 
-def _store(archive: Path, ring: str, kind: str, name: str, art_id: str, raw: bytes, stats: dict, source_label: str) -> None:
+def _store(archive: Path, ring: str, kind: str, name: str, art_id: str, raw: bytes, stats: dict, source_label: str, manifest=None, replay_state=None) -> None:
     ref = f"{ring}/{kind}/{name}/{art_id}"
     reason = check_path_parts(ring, kind, name, art_id)
     rec = None
@@ -141,25 +142,56 @@ def _store(archive: Path, ring: str, kind: str, name: str, art_id: str, raw: byt
     if reason:
         _reject(archive, source_label if source_label else ref, raw, reason, stats)
         return
-    normalize_timestamps(rec)
-    rec.setdefault("ring", ring)
-    target = archive_path(archive, kind, name, art_id, rec)
-    if target.exists():
-        stats["duplicates"] += 1
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(rec, indent=1, default=str), encoding="utf-8")
-    tmp.replace(target)
-    stats["archived"] += 1
-    stats["by_kind"][kind] = stats["by_kind"].get(kind, 0) + 1
+    # Never accept uploader-authored authentication claims, even on legacy records.
+    for field in ('_trust','_authenticated','telemetry_trust','_path'):
+        rec.pop(field,None)
+    rec.setdefault('ring',ring)
+    target=archive_path(archive,kind,name,art_id,rec)
+    signed='_telemetry' in rec
+    guard=contextlib.nullcontext({'status':'advisory','reason':'unsigned legacy telemetry'})
+    if signed:
+        if manifest is None:
+            guard=contextlib.nullcontext({'status':'advisory','reason':'no reviewed enrollment manifest supplied'})
+        else:
+            from .device_receipts import accepted
+            guard=accepted(rec,manifest,ring,kind,name,art_id,target,replay_state or archive/'_telemetry-replay.sqlite')
+    try:
+        with guard as identity:
+            rec['_trust']=identity
+            if target.exists():
+                if identity['status']!='authenticated':
+                    stats['duplicates']+=1
+                    return
+                # Authenticated data may replace a forged/advisory collision, never
+                # another currently valid signed identity occupying the same path.
+                from wrapper_core.telemetry_identity import verify_record
+                prior=json.loads(target.read_text(encoding='utf-8'))
+                try:verify_record(prior,manifest,kind,name,art_id,ring)
+                except (ValueError,TypeError,KeyError,AttributeError):pass
+                else:
+                    if prior.get('_telemetry')!=rec.get('_telemetry'):
+                        raise ValueError('Authenticated archive identity collision')
+                    stats['duplicates']+=1
+                    return
+            normalize_timestamps(rec)
+            target.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',prefix=target.name+'.',suffix='.tmp',dir=target.parent,delete=False) as stream:
+                temporary=Path(stream.name)
+                json.dump(rec,stream,indent=1,default=str)
+            try:temporary.replace(target)
+            finally:temporary.unlink(missing_ok=True)
+            stats['archived']+=1
+            stats['by_kind'][kind]=stats['by_kind'].get(kind,0)+1
+            category=identity['status'];stats[category]=stats.get(category,0)+1
+    except Exception as exc:
+        _reject(archive,source_label or ref,raw,'device authentication/replay refused: '+type(exc).__name__,stats)
 
 
 def _stats() -> dict:
     return {"archived": 0, "duplicates": 0, "rejected": 0, "by_kind": {}, "deleted_refs": 0, "errors": []}
 
 
-def ingest_dir(src: str | Path, archive: str | Path, keep_source: bool = False) -> dict:
+def ingest_dir(src: str | Path, archive: str | Path, keep_source: bool = False, manifest=None, replay_state=None) -> dict:
     src, archive = Path(src), Path(archive)
     stats = _stats()
     root = src / "ingest"
@@ -182,7 +214,7 @@ def ingest_dir(src: str | Path, archive: str | Path, keep_source: bool = False) 
             limit = MAX_BYTES.get(kind, 1_000_000)
             with open(f, "rb") as fh:
                 raw = fh.read(limit + 1)  # never read an unbounded file into memory
-            _store(archive, ring, kind, name, art_id, raw, stats, f"{ring}/{kind}/{name}/{art_id}")
+            _store(archive, ring, kind, name, art_id, raw, stats, f"{ring}/{kind}/{name}/{art_id}", manifest, replay_state)
         except OSError as exc:
             stats["errors"].append(f"cannot read {ref_digest(str(f))}: {type(exc).__name__}")
         if not keep_source:
@@ -209,7 +241,7 @@ def _git_env(remote: str, token: str | None) -> tuple[list[str], dict]:
     return [], env
 
 
-def ingest_git(remote: str, archive: str | Path, delete: bool = True, token: str | None = None, max_refs: int = 2000) -> dict:
+def ingest_git(remote: str, archive: str | Path, delete: bool = True, token: str | None = None, max_refs: int = 2000, manifest=None, replay_state=None) -> dict:
     """Fetch ingest/* refs from ``remote``, archive their artefacts, then delete the processed refs (batched).
 
     At most ``max_refs`` refs are processed per run (the rest stay for the next run); malformed or hostile refs are
@@ -254,7 +286,7 @@ def ingest_git(remote: str, archive: str | Path, delete: bool = True, token: str
                             _reject(archive, ref, b"", f"artefact is {size.stdout.decode().strip()} bytes (limit {MAX_BYTES[kind]})", stats)
                         else:
                             show = _git(["show", f"{ref}:{kind}/{name}/{art_id}.json"], work, env)
-                            _store(archive, ring, kind, name, art_id, show.stdout, stats, ref)
+                            _store(archive, ring, kind, name, art_id, show.stdout, stats, ref, manifest, replay_state)
             except Exception as exc:  # one poisoned ref must not stop the run or leave it undeleted
                 stats["errors"].append(f"{ref_digest(ref)}: {type(exc).__name__}")
             to_delete.append("refs/heads/" + ref[len("refs/"):])
@@ -278,7 +310,7 @@ def ingest(source: str, archive: str | Path, remote: str | None = None, src_dir:
     if source == "dir":
         if not src_dir:
             raise IngestError("--from is required for --source dir")
-        return ingest_dir(src_dir, archive)
+        return ingest_dir(src_dir, archive, manifest=kw.get("manifest"), replay_state=kw.get("replay_state"))
     raise IngestError(f"unknown source {source!r}")
 
 

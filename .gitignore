@@ -13,3 +13,5 @@ dist/
 *.pem
 id_rsa*
 components/execution-framework/node/
+
+.DS_Store

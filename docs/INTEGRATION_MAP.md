@@ -8,12 +8,12 @@ hosted API, tenant database or replacement site is deployed by these changes.
 | User task | Existing integration | Added behavior |
 |---|---|---|
 | Team setup | Provider settings, setup_live.py, harden_repo.py, portal config and registry policy | deployment_plan.py prepares/validates desired configuration offline; owners apply provider settings |
-| Author source | Local Studio in the current Pages Fleet authoring panel | Persistent sessions, bounded import/edit/export, local connection setup and reviewed source handoff |
+| Author source | Local Studio in the current Pages Fleet authoring panel | Persistent sessions, bounded import/edit/export with passive PNGs, recorder-to-test jobs, pinned dependency declarations, local connections and immutable team handoff |
 | Publish/promote | release.yml, registry ops, ops-action.yml, protected PRs/MRs | New packages enter dev; existing promotion/rollback controls remain authoritative |
 | Install | Existing Install tab, per-automation catalog, installer-dev.yml, Releases | OS picker and native per-automation builders; unsigned candidates remain distinct from qualified downloads |
-| Schedule/run | Wrapper lifecycle, native Task Scheduler/launchd, signed registry/triggers | Native artifact selection and named event-chain lineage; no second scheduler authority |
+| Schedule/run | Wrapper lifecycle, native Task Scheduler/launchd, signed registry/triggers | Native artifact selection; release-bound event chains, authenticated conditions/public mapping, durable Git checkpoints and reviewed gates; no second scheduler authority |
 | Stop work | Future-run pause and reviewed registry changes | Exact-run local cancellation and signed-registry cancel-run requests, separate from pause |
-| Observe | Ingestion, analytics, fleet views, issues, diagnostics and notifications | Cancelled records accepted and cannot advance chains; advisory telemetry remains advisory |
+| Observe | Ingestion, analytics, fleet views, issues, diagnostics and notifications | Enrolled device signatures and replay receipts; per-user upload credentials; public aggregate/private local details; cancelled/advisory records cannot satisfy authenticated gates |
 | Recover | Reinstall/self-heal/trust checks | Local checkpoints and offline restore; native credential re-enrollment stays explicit |
 | Qualify | Existing CI, installer smoke and canary workflows | Mac CI entry, Pages JavaScript checks, optional native exercises and artifact-bound evidence |
 
@@ -53,3 +53,6 @@ merges its immutable ZIP/sidecar into the same registry-artifacts branch. Pages
 regeneration reuses historical native variants, so a Mac installer and subsequent
 registry updates share one source/version authority. Intel Mac variants are not
 advertised by this job; real runner execution remains a release verification step.
+
+See also [device identity](TELEMETRY_IDENTITY.md), [logging enrollment](LOGGING_ENROLLMENT.md),
+[private views](PUBLICATION_PRIVACY.md) and [pipeline gates](PIPELINES.md).

@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import zipfile
@@ -16,6 +17,49 @@ from wrapper_core.paths import RINGS
 from . import __version__, ops, store
 from .checks import validate_all
 from .ops import OpError
+
+
+def _pipeline_checkpoint(args):
+    from .pipeline_state import project,checkpoint_github,checkpoint_gitlab
+    from .ci_ops import GitHub,GitLab
+    path=Path(args.document) if args.document else Path(args.manifest).parent/store.TRIGGERS_FILE
+    try:
+        document,stats=project(args.manifest,path,archive=args.archive,observations=args.observations)
+    except (ValueError,TypeError,OSError,KeyError) as exc:
+        raise OpError(f'Invalid pipeline checkpoint input: {exc}') from exc
+    dry_run=bool(getattr(args,'dry_run',False))
+    if args.git and not dry_run:
+        env=dict(os.environ)
+        platform=args.platform
+        if platform=='auto':
+            platform='github' if env.get('GITHUB_ACTIONS')=='true' else 'gitlab'
+        trusted=env.get('GITHUB_ACTIONS')=='true' if platform=='github' else env.get('GITLAB_CI')=='true'
+        if not trusted or not args.expected_head_file:
+            raise OpError('Publishing requires trusted provider CI and exact protected branch checkout SHA')
+        default=env.get('DEFAULT_BRANCH') or env.get('CI_DEFAULT_BRANCH') or 'main'
+        actual=env.get('GITHUB_REF') if platform=='github' else env.get('CI_COMMIT_BRANCH')
+        if actual != ('refs/heads/'+default if platform=='github' else default):
+            raise OpError('Checkpoint publication requires the trusted default branch job')
+        from wrapper_core.pipelines import validate_control
+        try:
+            validate_control(store.load_manifest(args.manifest),document)
+        except (ValueError,TypeError,AttributeError) as exc:
+            raise OpError(f'Unsafe public control checkpoint: {exc}') from exc
+        try:
+            expected=Path(args.expected_head_file).read_text().strip()
+        except OSError as exc:
+            raise OpError('Cannot read protected checkpoint checkout SHA') from exc
+        relative=args.checkpoint_path or str(Path(env.get('MANIFEST_PATH','manifest.yaml')).parent/store.TRIGGERS_FILE)
+        if not re.fullmatch(r'[A-Za-z0-9_./-]+',relative) or any(part in ('','..','.') for part in relative.split('/')) or not relative.endswith('triggers.json'):
+            raise OpError('Unsafe checkpoint repository path')
+        if platform=='github':
+            checkpoint_github(GitHub(env),expected,relative,document)
+        else:
+            checkpoint_gitlab(GitLab(env),expected,relative,document)
+    if not dry_run:
+        store.save_triggers(path,document)
+    print(json.dumps({'ok':True,'published':args.git and not dry_run,'dry_run':dry_run,'pipeline_runs':len(document.get('pipeline_runs',{})),**stats},sort_keys=True))
+    return 0
 
 
 def _cancel_run(args):
@@ -316,6 +360,16 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--extra-triggers", help="triggers.json computed by automation-logging (merged by id)")
     b.add_argument("--artifacts", help="copy this artifacts directory into the portal")
     b.set_defaults(fn=cmd_build_portal)
+
+    pc = sub.add_parser('pipeline-checkpoint',parents=[common],help='compute and CAS-checkpoint existing named-chain run/step state')
+    pc.add_argument('--document')
+    pc.add_argument('--archive')
+    pc.add_argument('--observations')
+    pc.add_argument('--expected-head-file')
+    pc.add_argument('--checkpoint-path')
+    pc.add_argument('--git',action='store_true')
+    pc.add_argument('--platform',choices=['auto','github','gitlab'],default='auto')
+    pc.set_defaults(fn=_pipeline_checkpoint)
 
     o = sub.add_parser("ops-action", parents=[common], help="CI entry point: apply ACTION/TARGET/REASON/PARAMS from the environment")
     o.add_argument("--git", action="store_true", help="branch + commit + open MR (or push triggers branch) via the GitLab API")

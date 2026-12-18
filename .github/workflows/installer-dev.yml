@@ -10,9 +10,9 @@ name: installers
 # and the automation payload. Nothing needs to be installed first. Updates then arrive through the registry
 # (https://<owner>.github.io/<repo>/registry/), which every run and every sign-in checks.
 #
-# LIVE LOGGING: if the repository secret LOGGING_TOKEN exists, the installer is built "connected": every run's log,
-# heartbeat and failure evidence is pushed over HTTPS to the private logs repo <owner>/AutoStation-logs (override with the
-# variable AUTOSTATION_LOG_REPO). Without the secret it is a standalone build and logs stay in <install>\local-logs.
+# PUBLIC INSTALLERS NEVER CONTAIN LOGGING OR REGISTRY CREDENTIALS.
+# Logs stay local until the user explicitly runs wrapper_core logging-enroll.
+# AUTOSTATION_LOG_REPO is a non-secret enrollment suggestion only.
 # Unsigned installers trigger Windows SmartScreen ("More info -> Run anyway"); compare the published SHA-256 first.
 on:
   push:
@@ -86,7 +86,6 @@ jobs:
     env:
       INPUT_RING: ${{ inputs.ring }}
       REGISTRY_PUBKEY: ${{ vars.AUTOSTATION_REGISTRY_PUBKEY }}   # public key; set by tools/setup_live.py once the manifest is signed
-      LOG_TOKEN_SET: ${{ secrets.LOGGING_TOKEN != '' }}
       LOG_REPO: ${{ vars.AUTOSTATION_LOG_REPO || format('{0}/AutoStation-logs', github.repository_owner) }}
       PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/registry/
     steps:
@@ -113,7 +112,8 @@ jobs:
         run: |
           RING="${INPUT_RING:-dev}"
           case "$RING" in dev|pilot|broad) ;; *) echo "::error::invalid ring"; exit 1 ;; esac
-          if [ "$LOG_TOKEN_SET" = "true" ]; then LOG="$LOG_REPO"; echo "connected build: logs go to $LOG_REPO"; else LOG="local"; echo "::notice::LOGGING_TOKEN secret not set: building a STANDALONE installer (logs stay on the machine)"; fi
+          LOG="local"
+          echo "Standalone installer: logs remain local. Enroll your own account later for $LOG_REPO."
           mkdir -p build/stage/wrapper-core build/pkg vendor
           cp -r components/wrapper-core/wrapper_core build/stage/wrapper-core/
           cp components/wrapper-core/VERSION build/stage/wrapper-core/VERSION
@@ -139,8 +139,6 @@ jobs:
           EOF
           echo "AUTOMATION_VERSION=$V" >> "$GITHUB_ENV"
       - name: Render + compile the installer (NSIS)
-        env:
-          LOGGING_TOKEN: ${{ secrets.LOGGING_TOKEN }}
         run: python components/automation-builder/scripts/build_installer.py --config build/build.json --out build/out --allow-missing-secrets --makensis "C:/Program Files (x86)/NSIS/makensis.exe"
       - name: Stage release files (stable + versioned names, sha256)
         shell: pwsh
@@ -183,8 +181,8 @@ jobs:
           }
           Get-Content (Join-Path $home_ 'config\platform.json') | Out-Host
           $pc = Get-Content (Join-Path $home_ 'config\platform.json') -Raw | ConvertFrom-Json
-          if ($env:LOG_TOKEN_SET -eq 'true' -and $pc.log_transport -ne 'github-api') { throw "connected build but log_transport is '$($pc.log_transport)', not github-api" }
-          if ($env:LOG_TOKEN_SET -eq 'true' -and -not (Test-Path (Join-Path $home_ 'secrets\logging_token.dpapi'))) { throw 'connected build but no DPAPI logging token was installed' }
+          if ($pc.log_transport -ne 'dir') { throw 'Public installers must default to local logging' }
+          if (Test-Path (Join-Path $home_ 'secrets\logging_token.dpapi')) { throw 'Public installer must never embed a logging credential' }
           schtasks /Query /TN "AUTOMAGIX\$env:AUTOMATION-daily" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'scheduled task was not registered' }
           Write-Host 'install OK'
@@ -424,4 +422,4 @@ jobs:
           done
           gh release view installers-latest --json assets --jq '.assets[].name'
 
-# rebuilt after LOGGING_TOKEN was added (connected build)
+# Public releases remain standalone; per-user logging enrollment is a separate action.

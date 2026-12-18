@@ -230,3 +230,17 @@ def test_first_release_activates_a_new_automation_but_never_clears_an_operator_p
     a = m["automations"]["automation-certification-site"]
     ver = miniyaml.loads((repo / "components" / "automations" / "automation-certification-site" / "automation.yaml").read_text(encoding="utf-8"))["version"]
     assert a["status"] == "active" and a["rings"] == {"dev": ver, "pilot": ver, "broad": ver}
+
+
+def test_source_runtime_version_declarations_agree():
+    import json,re
+    root=Path(__file__).resolve().parents[2]/'components'
+    wrapper=root/'wrapper-core'
+    version=(wrapper/'VERSION').read_text().strip()
+    assert re.search(r'__version__ = "([^"]+)"',(wrapper/'wrapper_core/_version.py').read_text()).group(1)==version
+    assert 'version = "'+version+'"' in (wrapper/'pyproject.toml').read_text()
+    framework=root/'execution-framework'
+    version=(framework/'VERSION').read_text().strip()
+    assert json.loads((framework/'package.json').read_text())['version']==version
+    lock=json.loads((framework/'package-lock.json').read_text())
+    assert lock['version']==lock['packages']['']['version']==version

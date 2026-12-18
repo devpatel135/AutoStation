@@ -47,10 +47,13 @@ The report finds missing or invalid settings for:
 - Read-only default workflow permissions, with write grants confined to explicit jobs.
 - CI variable/secret **names**, without accepting their values.
 
-It rejects public Pages with live operational telemetry: making the input logs
-repository private does not make generated dashboards private. If private Pages is
-unavailable for the provider plan, disable live telemetry or design and verify an
-approved private hosting path before publishing operational data.
+Public Pages supports `telemetry_publication: aggregate` or `none`. The planner
+emits the corresponding `publication.policy.json` fragment. Detailed operational
+telemetry is rejected for public publication; making the input logs repository
+private does not make generated dashboards private. Use the existing local private
+companion with the current user’s provider access for detailed views. A configured
+private Pages checkbox does not change the publisher’s aggregate boundary. See
+[publication privacy](PUBLICATION_PRIVACY.md).
 
 The policy validator is the existing registry policy implementation, not a second
 permissions model. The report emits reviewable fragments for `portal.config.json`,
@@ -78,9 +81,12 @@ appropriate provider pages. Independently verify:
 3. Default/artifact/trigger branch rules prohibit destructive changes, enforce real
    independent review and have no inappropriate bypasses.
 4. Production jobs and secrets are restricted to reviewed default-branch code.
-5. Private logging permissions and actual delivery work. Shared installer-carried
-   logging credentials remain the documented advisory-telemetry trust model; this
-   planner does not turn them into authenticated device identities.
+5. Private logging permissions and actual delivery work. Public installer builds
+   contain no shared upload token. Enroll each installing user’s logging access and
+   each device’s native-vault signing identity explicitly, then review the public
+   device proposal through provider policy. Revoke any previously distributed
+   shared logging credentials. See [logging enrollment](LOGGING_ENROLLMENT.md) and
+   [device identity](TELEMETRY_IDENTITY.md).
 6. GitHub Actions may create reviewed PRs using the configured bot identity. When
    default `GITHUB_TOKEN` events cannot start required follow-up checks, use the
    approved existing `OPS_BOT_TOKEN` mechanism and test the real PR lifecycle.
@@ -111,5 +117,5 @@ reviewed change and resulting endpoint behavior before wider rollout.
 
 This development reused those release controls rather than replacing them. Tests
 exercise real operation previews at different ring versions and verify invalid
-policies, unsafe config, accidental credentials and public live-dashboard exposure
+policies, unsafe config, accidental credentials and detailed public-dashboard exposure
 are rejected locally. No provider settings were applied by writing this tooling.

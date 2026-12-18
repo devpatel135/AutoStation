@@ -21,7 +21,7 @@ from registry import ops, policy
 FIELDS = {'schema_version','provider','repository','default_branch','provider_url','owners','channel',
  'pages_visibility','live_telemetry','logs_repository','logs_visibility','protected_branches',
  'protected_environments','require_codeowner_review','required_approvals','workflow_token_permissions',
- 'secret_names','variable_names','operator_access'}
+ 'secret_names','variable_names','operator_access','telemetry_publication'}
 
 
 class PlanError(ValueError):
@@ -31,7 +31,7 @@ class PlanError(ValueError):
 def template(provider, repository, owners=None):
     return {'schema_version':1,'provider':provider,'repository':repository,'default_branch':'main',
       'provider_url':'https://github.com' if provider == 'github' else 'https://gitlab.example.internal',
-      'owners':owners or [],'channel':'internal','pages_visibility':'private','live_telemetry':False,
+      'owners':owners or [],'channel':'internal','pages_visibility':'public','live_telemetry':False,'telemetry_publication':'aggregate',
       'logs_repository':'','logs_visibility':'private','protected_branches':['main','registry-artifacts','triggers'],
       'protected_environments':['production'],'require_codeowner_review':True,'required_approvals':1,
       'workflow_token_permissions':'read','secret_names':[],'variable_names':[],
@@ -47,7 +47,7 @@ def validate(config):
     if re.search(r'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{15,}|BEGIN .*PRIVATE KEY',json.dumps(config)):
         return [{'field':'configuration','status':'invalid','message':'Credential-shaped value detected; remove it and rotate it if it was exposed. This file accepts names only.'}]
     if set(config)-FIELDS: add('configuration','invalid','Unknown fields; secret values and provider-applied claims are not accepted')
-    for name in sorted(FIELDS-set(config)): add(name,'missing','Required configuration field')
+    for name in sorted((FIELDS-{'telemetry_publication'})-set(config)): add(name,'missing','Required configuration field')
     if type(config.get('schema_version')) is not int or config.get('schema_version') != 1: add('schema_version','invalid','Only schema version 1 is supported')
     provider=config.get('provider')
     if provider not in ('github','gitlab'): add('provider','invalid','Choose github or gitlab')
@@ -72,8 +72,10 @@ def validate(config):
     if config.get('pages_visibility') not in ('private','public'): add('pages_visibility','invalid','Choose public or private Pages')
     if type(config.get('live_telemetry')) is not bool: add('live_telemetry','invalid','Must be boolean')
     if config.get('logs_visibility')!='private': add('logs_visibility','invalid','Operational logs must be configured private')
-    if config.get('pages_visibility')=='public' and config.get('live_telemetry') is True:
-        add('pages_visibility','invalid','Private log storage does not make generated live dashboards private; choose private Pages or disable live telemetry')
+    publication=config.get('telemetry_publication','none')
+    if publication not in ('none','aggregate'): add('telemetry_publication','invalid','Public telemetry supports only none/aggregate; use the local companion for detail')
+    if config.get('pages_visibility')=='public' and publication=='detailed':
+        add('pages_visibility','invalid','Private log storage does not make detailed dashboards public-safe; use aggregate Pages and the current-user private companion')
     if config.get('live_telemetry') is True:
         logrepo=config.get('logs_repository')
         if not project(logrepo) or logrepo==config.get('repository'): add('logs_repository','missing','Live telemetry requires a distinct private logs project')
@@ -99,7 +101,7 @@ def validate(config):
     secrets=config.get('secret_names',[])
     if isinstance(secrets,list):
         required=[]
-        if config.get('live_telemetry') is True: required+=['LOGGING_TOKEN','LOGS_READ_TOKEN'] if provider=='github' else ['LOGGING_SSH_KEY_FILE','REGISTRY_READ_TOKEN_FILE']
+        if config.get('live_telemetry') is True: required+=['LOGS_READ_TOKEN'] if provider=='github' else ['LOGGING_SSH_KEY_FILE','REGISTRY_READ_TOKEN_FILE']
         if provider=='gitlab': required+=['OPS_BOT_TOKEN']
         if config.get('channel')=='production': required+=['REGISTRY_SIGNING_SEED']
         for name in required:
@@ -126,7 +128,7 @@ def report(config):
           ('pages_visibility','/settings/pages' if provider=='github' else '/-/settings/pages','Test unauthenticated access and the installed runtime read path; private Pages availability depends on provider plan.'),
           ('branch_review','/settings/rules' if provider=='github' else '/-/settings/repository','Protect default/artifacts/triggers, require independent review, prohibit destructive bypass.'),
           ('environment','/settings/environments' if provider=='github' else '/-/settings/ci_cd','Protect production, default-branch deployments only; no secrets in this plan.'))]
-        out['fragments']={'CODEOWNERS':'* '+' '.join(config['owners'])+'\n',
+        out['fragments']={'publication_policy':{'schema_version':1,'telemetry':config.get('telemetry_publication','none'),'retention_days':30},'CODEOWNERS':'* '+' '.join(config['owners'])+'\n',
           'manifest':{'operator_access':copy.deepcopy(config['operator_access'])},
           'portal':{'platform':provider,'default_branch':config['default_branch'],'ops_ref':config['default_branch'],
           **({'github_repo':config['repository'],'ops_workflow':'ops-action.yml','manifest_path':'components/automation-registry/manifest.yaml'} if provider=='github' else {'gitlab_url':config['provider_url'],'project_path':config['repository']})}}

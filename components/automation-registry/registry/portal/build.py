@@ -60,9 +60,10 @@ def find_governance(explicit: str | None, manifest_dir: Path) -> str | None:
 
 
 def _merge_triggers(base: dict, extra_path: str | None) -> dict:
-    doc = {"schema_version": 1, "triggers": list(base.get("triggers", []))}
+    doc = {"schema_version": 1, "triggers": list(base.get("triggers", [])), "pipeline_runs": dict(base.get("pipeline_runs") or {})}
     if extra_path:
         extra = store.load_triggers(Path(extra_path))
+        doc["pipeline_runs"].update(extra.get("pipeline_runs") or {})
         seen = {t.get("id") for t in doc["triggers"]}
         doc["triggers"] += [t for t in extra["triggers"] if t.get("id") not in seen]
     return doc
@@ -113,7 +114,7 @@ def build_portal(manifest_path: Path, out_dir: Path, *, signals=None, runs=None,
     _write(out_dir, "index.html", pages.build_index(m, cfg, hl, text, status_data), files)
     _write(out_dir, "health.html", pages.build_health(m, cfg, hl, sig, run_list, text, status_data), files)
     _write(out_dir, "fleet.html", pages.build_fleet(m, cfg, hl, sig, run_list, text, status_data), files)
-    _write(out_dir, "admin.html", admin.build_admin(m, cfg, hl, sig, text, trig_doc["triggers"], status_data), files)
+    _write(out_dir, "admin.html", admin.build_admin(m, cfg, hl, sig, text, trig_doc["triggers"], status_data, pipeline_runs=trig_doc.get("pipeline_runs")), files)
     _write(out_dir, "audit.html", pages.build_audit(gov_text, hist, cfg, text, status_data), files)
     # keep legacy pages so any bookmarks/links still work
     _write(out_dir, "compatibility.html", pages.build_compat(m, cfg, text, status_data), files)

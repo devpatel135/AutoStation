@@ -937,7 +937,20 @@ def pending_triggers(paths: Paths, base: str, token: str | None, automation: str
         if (t.get('pipeline_digest') != expected or type(step) is not int or not 0 <= step < len(steps)
                 or not isinstance(t.get('pipeline_run'), str) or not re.fullmatch(r'[0-9a-f]{32}', t['pipeline_run'])):
             return False
+        from .pipelines import validate_options
+        try:
+            for index,candidate in enumerate(steps):
+                if not isinstance(candidate,dict):
+                    return False
+                validate_options(definition,candidate,index)
+        except (ValueError,TypeError):
+            return False
         entry = steps[step]
+        if isinstance(entry, dict) and entry.get('approval_required'):
+            from .pipelines import decision_for
+            decision = decision_for(manifest, t['pipeline'], t['pipeline_run'], step, expected)
+            if not decision or decision['decision'] != 'approve':
+                return False
         return (isinstance(entry, dict) and entry.get('automation') == automation
                 and entry.get('slot') == t.get('slot') and entry.get('ring') == ring and t.get('ring') == ring)
     return [t for t in items if eligible(t)]

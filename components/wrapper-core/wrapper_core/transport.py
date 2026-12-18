@@ -172,8 +172,9 @@ class GitHubApiTransport(Transport):
     """Push artefacts to a (private) GitHub logs repo over HTTPS with the Contents API - no git, no ssh, stdlib only.
 
     One new file per artefact at ``ingest/<ring>/<kind>/<name>/<id>.json`` on the branch ``ingest`` (created on first use).
-    The token is a fine-grained PAT limited to that one repo (contents: write), DPAPI-protected on the endpoint. Protect the
-    logs repo's default branch with a ruleset so the token can only ever add logs. Re-sending an existing artefact is a
+    Public installers enroll a per-user credential after installation; legacy private builds may use DPAPI.
+    Repository Contents write permissions may include reads: branch rules do not create write-only ingestion.
+    Re-sending an existing artefact is a
     no-op (HTTP 422 'sha wasn't supplied' = it is already there).
     """
 
@@ -186,6 +187,11 @@ class GitHubApiTransport(Transport):
     def _call(self, method: str, url: str, body: dict | None = None) -> tuple[int, dict]:
         import urllib.error
         import urllib.request
+        config=platform_config(self.paths)
+        enrolled=config.get('logging_auth') in ('native','github-cli')
+        if enrolled and (self.api!='https://api.github.com' or self.repo!=config.get('logging_auth_repo')
+                         or not (url=='/repos/'+self.repo or url.startswith('/repos/'+self.repo+'/'))):
+            raise TransportError('Enrolled credential requires its configured GitHub repository and official API')
         token = secrets.get_logging_token(self.paths)
         if not token:
             raise TransportError("logging token missing (secrets/logging_token.dpapi or AUTOMAGIX_LOGGING_TOKEN)")
@@ -194,7 +200,10 @@ class GitHubApiTransport(Transport):
                                               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "autostation-wrapper-core",
                                               "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as r:  # noqa: S310 - fixed GitHub API host
+            class NoCredentialRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self,*args,**kwargs):return None
+            opener=urllib.request.build_opener(NoCredentialRedirect()).open if enrolled else urllib.request.urlopen
+            with opener(req, timeout=self.timeout_s) as r:  # noqa: S310 - fixed GitHub API host
                 raw = r.read().decode("utf-8") or "{}"
                 return r.status, json.loads(raw)
         except urllib.error.HTTPError as exc:
@@ -281,6 +290,9 @@ def emit(kind: str, name: str, art_id: str, payload: dict, paths: Paths | None =
     paths = paths or Paths()
     log = get_logger(paths)
     try:
+        from .telemetry_identity import sign_record
+        cfg = platform_config(paths)
+        payload = sign_record(payload, paths, kind, name, art_id, cfg['ring'])
         t = get_transport(paths)
         if t is None:
             raise TransportError("no log transport configured (platform.json log_remote)")
@@ -310,7 +322,13 @@ def flush_spool(paths: Paths | None = None, max_items: int = 50) -> int:
     for f in sorted(paths.spool.glob("*.json"), key=lambda p: p.stat().st_mtime)[:max_items]:
         try:
             rec = json.loads(f.read_text(encoding="utf-8"))
-            t.send(rec["kind"], rec["name"], rec["id"], rec["payload"])
+            payload = rec['payload']
+            if '_telemetry' not in payload:
+                from .telemetry_identity import sign_record
+                payload = sign_record(payload, paths, rec['kind'], rec['name'], rec['id'], platform_config(paths)['ring'])
+                rec['payload'] = payload
+                atomic_write_text(f, json.dumps(rec, default=str))
+            t.send(rec["kind"], rec["name"], rec["id"], payload)
             f.unlink()
             sent += 1
         except Exception as exc:  # noqa: BLE001

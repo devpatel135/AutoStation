@@ -8,7 +8,7 @@
     var session = null, current = 0, busy = false;
     var steps = ['goal_refinement', 'item_model', 'error_classes', 'llm_integration', 'schedule_output', 'contract'];
     function status(text, error) { if (!host.isConnected) return; el('status').textContent = text; el('status').setAttribute('role', error ? 'alert' : 'status'); }
-    function lock(on) { busy = on; ['start', 'add', 'next', 'retry', 'create', 'template-create', 'import', 'project-refresh', 'project-save', 'project-export', 'connection-save', 'connection-delete', 'connection-enroll', 'settings-refresh', 'parameters-save', 'handoff-prepare'].forEach(function (key) { el(key).disabled = on; }); }
+    function lock(on) { busy = on; ['start', 'add', 'next', 'retry', 'create', 'template-create', 'import', 'project-refresh', 'project-save', 'project-export', 'connection-save', 'connection-delete', 'connection-enroll', 'settings-refresh', 'parameters-save', 'handoff-prepare', 'record-start', 'dependencies-save', 'execute-start', 'job-refresh', 'job-cancel'].forEach(function (key) { el(key).disabled = on; }); }
     function api(path, body, method) {
       return fetch(path, {method: method || (body === undefined ? 'GET' : 'POST'), credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-AutoStation-Local': '1'}, body: body === undefined ? undefined : JSON.stringify(body)})
@@ -17,7 +17,7 @@
     function operation(fn) { if (busy) return; lock(true); Promise.resolve().then(fn).catch(function (e) { status(e.message, true); }).finally(function () { if (host.isConnected) lock(false); }); }
     api('/health').then(function (data) {
       if (!data || data.version !== '0.1.0') throw new Error('Local Studio is not available');
-      el('start').disabled = false; el('template-create').disabled = false; el('import').disabled = false; el('project-refresh').disabled = false; refreshProjects(); status('Local Studio connected. Start with the process you want to automate.');
+      el('start').disabled = false; el('template-create').disabled = false; el('import').disabled = false; el('project-refresh').disabled = false; el('record-start').disabled = false; refreshProjects(); status('Local Studio connected. Start with the process you want to automate.');
     }).catch(function () { status('Local authoring is available in the desktop companion. The published site continues to use GitHub for releases and operations.'); });
     var project = null;
     function showProject(data) {
@@ -26,7 +26,10 @@
       Object.keys(data.files).sort().forEach(function (name) { var option = document.createElement('option'); option.value = name; option.textContent = name; select.append(option); });
       el('project-source').value = data.files[select.value] || '';
       el('project-revision').textContent = 'Source digest: ' + data.digest + '. Saves reject concurrent changes; reload if another editor changed the project.';
-      el('project-save').disabled = false; el('project-export').disabled = false;
+      el('project-save').disabled = false; el('project-export').disabled = false; el('execute-start').disabled = false;
+      el('dependencies-save').disabled = false;
+      el('dependencies').value = data.files['autostation.dependencies.json'] || JSON.stringify({schema_version:1,python:{},node:{}}, null, 2);
+      el('project-assets').textContent = JSON.stringify(data.assets || {}, null, 2);
       el('handoff-branch').value = 'codex/' + data.name.slice(0, 65) + '-review';
       refreshSettings(data.name);
     }
@@ -50,6 +53,30 @@
       el('connection-usage').textContent = data.scope_notice + '\nCurrent profile: ' + data.runtime_profile;
       ['connection-save','connection-delete','connection-enroll','settings-refresh','parameters-save','handoff-prepare'].forEach(function (id) { el(id).disabled = false; });
     }).catch(function (error) { status(error.message, true); }); }
+    var activeJob = null;
+    function showJob(data) {
+      activeJob = data.id;
+      el('job-output').textContent = JSON.stringify(data, null, 2);
+      el('job-refresh').disabled = false; el('job-cancel').disabled = data.state !== 'running';
+      if (data.kind === 'record' && data.state === 'succeeded') return refreshProjects(data.project).then(function () { return api('/api/local-projects/' + encodeURIComponent(data.project)).then(showProject); });
+    }
+    el('dependencies-save').addEventListener('click', function () { operation(function () { requireSavedProject(); var declaration;
+      try { declaration = JSON.parse(el('dependencies').value); } catch (_) { throw new Error('Dependency declaration must be valid JSON'); }
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/dependencies', {digest:project.digest,declaration:declaration}, 'PUT').then(showProject).then(function () { status('Pinned dependency declarations saved for review. Nothing was installed.'); });
+    }); });
+    el('record-start').addEventListener('click', function () { operation(function () {
+      if (!el('record-confirm').checked) throw new Error('Confirm opening a disposable recording browser first');
+      el('record-confirm').checked = false;
+      return api('/api/authoring/record', {confirmed:true,name:el('record-name').value,url:el('record-url').value,channel:el('record-channel').value,timeout_s:600}).then(showJob).then(function () { status('Recorder started. Interact in the new browser, then close it and refresh the job outcome.'); });
+    }); });
+    el('execute-start').addEventListener('click', function () { operation(function () {
+      requireSavedProject();
+      if (!el('execute-confirm').checked) throw new Error('Review and explicitly authorize local source execution first');
+      el('execute-confirm').checked = false;
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/execute', {confirmed:true,digest:project.digest,mode:el('execute-mode').value,timeout_s:Number(el('execute-timeout').value)}).then(showJob).then(function () { status('Reviewed source submitted to the existing wrapper lifecycle. Refresh the outcome after completion.'); });
+    }); });
+    el('job-refresh').addEventListener('click', function () { operation(function () { if (!activeJob) throw new Error('Start a job first'); return api('/api/authoring/jobs/' + encodeURIComponent(activeJob)).then(showJob); }); });
+    el('job-cancel').addEventListener('click', function () { operation(function () { if (!activeJob) throw new Error('Start a job first'); return api('/api/authoring/jobs/' + encodeURIComponent(activeJob) + '/cancel', {confirmed:true}).then(showJob).then(function () { status('Stop requested. Refresh until completion; review external effects before retrying.'); }); }); });
     function reloadProject() { return api('/api/local-projects/' + encodeURIComponent(project.name)).then(showProject); }
     el('settings-refresh').addEventListener('click', function () { operation(function () { requireSavedProject(); return reloadProject(); }); });
     el('parameters-save').addEventListener('click', function () { operation(function () { requireSavedProject(); var value;
@@ -90,14 +117,14 @@
       return file.arrayBuffer().then(function (buffer) {
         var bytes = new Uint8Array(buffer), binary = '';
         for (var i = 0; i < bytes.length; i += 4096) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
-        return api('/api/local-projects/import', {archive_base64:btoa(binary)});
+        var body = {archive_base64:btoa(binary)}; if (el('import-digest').value.trim()) body.expected_sha256 = el('import-digest').value.trim(); return api('/api/local-projects/import', body);
       }).then(function (data) { showProject(data); return refreshProjects(data.name); }).then(function () { status('Source imported without execution or dependency installation. Review every file before testing.'); });
     }); });
     el('project-export').addEventListener('click', function () { operation(function () {
       if (!project) throw new Error('Load a registered local project first');
       if (project.files[el('project-file').value] !== el('project-source').value) throw new Error('Save local edits before exporting the project');
       return fetch('/api/local-projects/' + encodeURIComponent(project.name) + '/export', {method:'POST',credentials:'same-origin',headers:{'X-AutoStation-Local':'1'}})
-        .then(function (response) { if (!response.ok) return response.json().then(function (data) { throw new Error(data.detail || 'Export refused'); }); return response.blob(); })
+        .then(function (response) { if (!response.ok) return response.json().then(function (data) { throw new Error(data.detail || 'Export refused'); }); var digest = response.headers.get('X-Content-SHA256'); el('project-revision').textContent = 'Export ZIP SHA-256: ' + digest + '. Share this digest with the immutable draft; imports never overwrite local projects.'; return response.blob(); })
         .then(function (blob) { var url = URL.createObjectURL(blob), link = document.createElement('a'); link.href = url; link.download = project.name + '.zip'; link.click(); setTimeout(function () { URL.revokeObjectURL(url); }, 1000); status('Deterministic source ZIP exported. It is not a published or approved automation release.'); });
     }); });
     el('template').addEventListener('submit', function (event) { event.preventDefault(); operation(function () {

@@ -297,11 +297,16 @@ def get_registry_token(paths: Paths | None = None) -> str | None:
 
 
 def get_logging_token(paths: Paths | None = None) -> str | None:
-    """Token for the github-api log transport: env (dev/CI) -> DPAPI file written by the installer."""
+    """Explicit per-user backend first; unconfigured profiles retain legacy env/DPAPI reads."""
+    paths = paths or Paths()
+    from .paths import platform_config
+    config = platform_config(paths)
+    if 'logging_auth' in config:
+        from .logging_enrollment import enrolled_token
+        return enrolled_token(paths, config)  # explicit backend never falls through to legacy credentials
     tok = os.environ.get("AUTOMAGIX_LOGGING_TOKEN")
     if tok:
         return tok.strip()
-    paths = paths or Paths()
     f = paths.secrets / "logging_token.dpapi"
     if f.exists():
         try:

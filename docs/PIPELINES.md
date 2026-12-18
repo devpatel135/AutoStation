@@ -35,9 +35,9 @@ the enterprise option if you later move the control plane to GitLab; the manifes
 | `ci.yml` | push to main, pull request | `hygiene` (tools/check_workflows.py with a real YAML parser, tools/pin_actions.py --check, tools/check_secrets.py, py3.9 syntax), every Python suite (3.9/3.12, Windows+Linux), Node syntax + tests, end-to-end walkthrough | nothing |
 | `pr.yml` | pull request | Path labels (`area:*`, `registry-change`, `security-sensitive`), a `size:*` label and one sticky comment (promotion checklist, risk notes). Reads changed files through the API, never runs PR code; labelling is skipped on fork PRs | `GITHUB_TOKEN` |
 | `release.yml` | push to `main` touching `components/**`, manual | Native macOS ARM64 framework job plus tests, `tools/build_registry.py` (immutability enforced), appends new zips to `registry-artifacts`, places new versions in dev; pilot and broad require explicit promotion and commits the manifest to `main` | `contents: write` |
-| `installer-dev.yml` (`installers`) | push to builder/wrapper-core/automation paths, manual | Builds the Windows NSIS installer and eligible native macOS candidates, smoke-tests Windows install/run/uninstall and Mac bundled self-test, writes the SBOM (`autostation-sbom.cdx.json`) and release notes (`tools/release_notes.py`), attests build provenance, publishes to the rolling `installers-latest` release | `contents: write`, `id-token: write`, `attestations: write`; `LOGGING_TOKEN` makes it a connected build; `AUTOSTATION_REGISTRY_PUBKEY` pins the signing key |
+| `installer-dev.yml` (`installers`) | push to builder/wrapper-core/automation paths, manual | Builds the Windows NSIS installer and eligible native macOS candidates, smoke-tests Windows install/run/uninstall and Mac bundled self-test, writes the SBOM (`autostation-sbom.cdx.json`) and release notes (`tools/release_notes.py`), attests build provenance, publishes to the rolling `installers-latest` release | `contents: write`, `id-token: write`, `attestations: write`; per-user `logging-enroll` configures uploads after installation; `AUTOSTATION_REGISTRY_PUBKEY` pins the signing key |
 | `site.yml` | push to `main`, every 30 min, after `release`/`installers`, manual | Builds registry + site (signs the manifest when `REGISTRY_SIGNING_SEED` exists), ingests the live logs, checks links, deploys to Pages | Pages source = GitHub Actions |
-| `health.yml` | every 30 min, manual | Fetches the live logs, recomputes the fleet signals and keeps `ops-signal` issues in sync (see the operator guide below). Does nothing, and closes nothing, without live data | `LOGGING_TOKEN`; `issues: write` |
+| `health.yml` | every 30 min, manual | Fetches the live logs, recomputes the fleet signals and keeps `ops-signal` issues in sync (see the operator guide below). Does nothing, and closes nothing, without live data | `LOGS_READ_TOKEN` (legacy `LOGGING_TOKEN` fallback); verified private issue repository |
 | `canary.yml` | daily, after `installers`, manual | Downloads the published installer, verifies SHA-256 and attestation, installs it silently, runs the automation against its local demo page, uninstalls. Opens/refreshes one `ops-signal` issue on failure, closes it when green. Never writes to the live logs | `issues: write` |
 | `security.yml` | weekly, manual, pull requests touching dependencies or workflows | `tools/check_posture.py` (policy files, pinned actions, rulesets, secret scanning), `pip-audit`, `npm audit --omit=dev`, SBOM artifact; `dependency-review` on pull requests | nothing (live settings checks need an admin token and are skipped otherwise) |
 | `ops-action.yml` | manual (admin panel / `gh workflow run`) | Applies pause/resume/promote/rollback/fleet-pause/fleet-resume as a **pull request**; `trigger-add` to the `triggers` branch | `OPS_BOT_TOKEN` (optional), `Allow GitHub Actions to create pull requests` |
@@ -57,16 +57,19 @@ the enterprise option if you later move the control plane to GitLab; the manifes
 
 | Name | Kind | Used by | Purpose |
 |---|---|---|---|
-| `LOGGING_TOKEN` | secret | installers, site, health | fine-grained PAT (Contents read+write on `AutoStation-logs` only): turns on connected installers, live dashboards and health issues, see [LIVE_LOGGING](LIVE_LOGGING.md) |
+| `LOGGING_TOKEN` | legacy CI secret | site, health | Backward-compatible CI read fallback only; public installers do not receive it. Prefer `LOGS_READ_TOKEN`; revoke any credential previously distributed inside installers. |
 | `REGISTRY_SIGNING_SEED` | secret | site | Ed25519 private seed (hex) that signs `registry/manifest.yaml`; create with `tools/sign_registry.py --gen-key` or `tools/setup_live.py`; the registry is unsigned until it is set |
-| `LOGS_READ_TOKEN` | secret (optional) | site, health | a SECOND fine-grained PAT, Contents: read only on the logs repo; the dashboards and the health workflow prefer it over `LOGGING_TOKEN`, so the read side no longer needs the write token that ships inside installers (see [LIVE_LOGGING](LIVE_LOGGING.md)) |
+| `LOGS_READ_TOKEN` | secret (optional) | site, health | a fine-grained credential with Contents: read only on the private logs repo; preferred over legacy `LOGGING_TOKEN`; never supplied to public installers |
 | `AUTOSTATION_REGISTRY_PUBKEY` | variable (optional) | installers | public Ed25519 key(s) (hex, comma-separated) pinned into new installers so they only accept a manifest signed by `REGISTRY_SIGNING_SEED`; set it only after the secret exists (`tools/setup_live.py` does it in that order) |
-| `AUTOSTATION_LOG_REPO` | variable (optional) | installers, site, health | `owner/name` of the private logs repo (default `<owner>/AutoStation-logs`) |
+| `AUTOSTATION_LOG_REPO` | variable (optional) | site, health | `owner/name` of the private logs repo (default `<owner>/AutoStation-logs`) |
 | `OPS_BOT_TOKEN` | secret (optional) | release, ops-action | Fine-grained PAT (Contents RW, Pull requests RW, Actions RW). PRs opened with the default `GITHUB_TOKEN` do not trigger `ci`, so required status checks would never report |
 | `AUTOSTATION_EMERGENCY_PAUSE_USERS` | variable | ops-action | Comma-separated GitHub logins allowed to auto-merge an *emergency* pause PR |
 
-`GITHUB_TOKEN` is the only credential `health`, `canary`, `pr` and `security` use, scoped per job (`issues: write` / `pull-requests: write` where needed).
-Workflows never fail just because an optional secret is missing: they print a notice and skip that part.
+`GITHUB_TOKEN` is scoped per job. Health also needs a CI logs-read credential and
+may use `OPS_ISSUES_TOKEN` to address the private repository selected by
+`AUTOSTATION_OPS_ISSUES_REPOSITORY`. Detailed issues are withheld unless the API
+confirms the destination is private. Pipeline checkpoint permission/conflict
+failures abort publication rather than publish stale control state.
 
 ## ops-signal issues: the proactive-ops loop
 
@@ -82,9 +85,12 @@ Workflows never fail just because an optional secret is missing: they print a no
 | Duplicates | The lowest-numbered issue wins, the others are closed |
 | Medium/low signals | Dashboards only (no issue), unless an issue already exists for them |
 
-The dedupe key is the signal fingerprint stored in an HTML comment in the issue body. **Telemetry is untrusted**: endpoints push it with a credential that ships
-inside the installer, so every field is validated, control characters are stripped, markup, `@mentions` and issue references are neutralised and lengths are
-capped before anything is written to GitHub. Each issue links the runbook for its signal type ([RUNBOOKS](RUNBOOKS.md)) and the Jobs/Machines pages.
+The dedupe key is the signal fingerprint stored in an HTML comment in the issue body.
+Legacy telemetry remains advisory; enrolled device signatures establish source
+identity and scope. All fields remain untrusted content: control characters, markup,
+`@mentions` and references are neutralised and lengths are capped before rendering.
+Public installers carry no shared logging token; each user enrolls upload access.
+Operational issues require a verified private destination. Each issue links the runbook for its signal type ([RUNBOOKS](RUNBOOKS.md)) and the Jobs/Machines pages.
 
 `canary.yml` uses the same machinery with the fixed id `canary-install`: red opens/refreshes the issue, the next green run closes it.
 To silence a noisy signal permanently, fix its cause (or pause the automation); do not delete the label.
@@ -139,10 +145,15 @@ Still manual, in the web UI:
 
 ## Live data and the exposure risk
 
-Run logs describe the fleet: host names, item ids, error text, evidence. The logs repo is **private**, but **GitHub Pages is public**, so the dashboards built from the live
-logs are public too. Read [LIVE_LOGGING](LIVE_LOGGING.md) before enabling live data, and see [SECURITY](SECURITY.md) for what is and is not protected. Telemetry pushed from
-installed machines is advisory: the credential ships inside the installer, so nothing automatic (alerts, issues, pauses) should rely on it without a person's confirmation;
-`health` therefore only opens issues and never changes the registry.
+Run logs contain host names, item IDs, error text and evidence. The logs repository
+must remain private. Both retained Pages publishers now expose only global
+aggregate counts/freshness (or no telemetry); detailed views run in the same local
+companion with current-user provider access. CI refuses detailed local-preview
+publication. See [publication privacy](PUBLICATION_PRIVACY.md),
+[logging enrollment](LOGGING_ENROLLMENT.md) and [device identity](TELEMETRY_IDENTITY.md).
+Authenticated signatures are verified against current enrollment and replay
+receipts; they identify sources, not business outcomes. Health never changes the
+registry based on a signal.
 
 ## Troubleshooting the pipelines
 
@@ -153,7 +164,7 @@ installed machines is advisory: the credential ships inside the installer, so no
 | `release` fails: "already released with different content" | A released version was edited | Bump `version` (VERSION / automation.yaml) |
 | `release` or `ops-action` cannot open a PR | Actions may not create PRs | Settings step 1 |
 | PR checks never start on bot PRs | Created with `GITHUB_TOKEN` | Add `OPS_BOT_TOKEN` |
-| `health` says nothing to monitor | `LOGGING_TOKEN` missing or nothing has reported yet | Set the secret; install the connected installer and run it once |
+| `health` says nothing to monitor | CI logs-read credential missing or nothing has reported yet | Configure `LOGS_READ_TOKEN`; explicitly enroll the installing user/device and run it once |
 | `canary` fails at the attestation step | The installer was built before attestations existed, or the release was uploaded by hand | Re-run `installers` on `main`, then re-run `canary` |
 | `canary` fails at install/run | A real regression in the published installer | Open the `ops-signal` issue it created; roll back with `ops-action` if users are affected |
 | Install page says "not available at build time" for the SHA-256 | `installers-latest` has no `.sha256` asset yet | Run `installers`; the next `site` run picks it up |
@@ -207,3 +218,87 @@ publication; installer signing and clean-machine qualification remain separate g
 The source jobs have not been dispatched by local development; verify their actual
 runner results after the owner pushes. Runtime ZIP integrity uses registry trust;
 publisher signing remains a separate installer distribution gate.
+
+### Bounded sequential pipelines and reviewed approval gates
+
+The existing named `event-chain` model still has 2–4 distinct automations, one
+ring, and existing poll slots. Existing definitions retain their behavior. A
+successor step can declare these reviewed optional fields. Conditions, mappings and
+approval gates require `require_authenticated_runs: true`; unsigned advisory
+telemetry can drive only legacy static chains:
+
+```yaml
+output_classification: public  # required for any map_params; review the selected values
+require_authenticated_runs: true
+steps:
+  - {automation: automation-first, ring: dev, slot: poll, params: {}, on_status: success}
+  - automation: automation-second
+    ring: dev
+    slot: poll
+    params: {mode: reviewed}
+    on_status: success
+    when: {path: [approved], op: eq, value: true}
+    map_params: {record_id: [id]}
+    approval_required: true
+```
+
+Paths are relative to the preceding run's `result`. Conditions use `eq`, `ne`, or
+`exists`; no expressions run. Paths have at most five safe object keys. Mappings
+transport at most twenty combined static/mapped inputs, each a finite scalar no
+longer than 200 characters. Missing/nested/oversized values stop the chain;
+secret-like names, control characters and URL values/destinations are refused.
+Mapped values enter the published triggers feed, so an explicit **public** output
+classification is required even for a private team deployment. This declaration
+requires human review; it cannot detect a secret disguised as a business ID.
+
+`require_authenticated_runs: true` re-verifies the actual enrolled-device signature
+on every source completion, including archived observations. Claimed trust flags
+are ignored. Relevant device revocation/key/scope changes, definition edits and release
+promotion/rollback invalidate the bound digest. Legacy chains remain advisory
+unless they opt in. Device signatures establish origin and scope, not proof that
+external business effects happened.
+
+`triggers.json.pipeline_runs` records bounded run/step states, queued trigger IDs,
+completed run IDs and an exact waiting gate. It retains at most 500 runs for seven
+days. Checkpoint recovery can resume an approved waiting gate without its old
+telemetry file and never changes an already recorded completion. Repeated input
+is idempotent; cancelled runs never advance. A false condition, failed mapping,
+rejection or stale digest terminates the chain rather than guessing a result.
+External payloads still need idempotency: Git polling is not a distributed lock,
+a transaction manager, or an exactly-once business execution guarantee.
+
+In existing Pages Admin select `pipeline-approve` or `pipeline-reject`, and copy
+`pipeline_run`, zero-based successor `step`, and `digest` from the waiting
+checkpoint. The protected provider workflow requires enforced `operator_access`,
+the explicit decision action on the pipeline, and `pipeline-use` on **every**
+referenced automation. Identity comes only from the trusted GitHub/GitLab CI job.
+The decision opens a normal reviewed PR/MR in `pipeline_decisions`; it becomes
+operative only after merge. Browser parameters, telemetry actor strings, ordinary
+triggers and emergency-pause settings cannot grant an approval. Endpoints check
+that the decision matches the exact run, step and release digest.
+
+The existing GitHub Pages workflow checkpoints before registry signing/publication.
+The checkpoint is a compare-and-swap commit on the **existing protected triggers
+branch**. A concurrent update aborts publication; rerun from the newer checkout.
+Never force-push that branch. The CLI defaults to local computation:
+
+```sh
+python tools/pipeline_checkpoint.py --manifest registry-out/manifest.yaml \
+  --document registry-out/triggers.json --archive private-live/archive
+# CI only, after checking out the protected branch and saving its exact SHA:
+python tools/pipeline_checkpoint.py --manifest registry-out/manifest.yaml \
+  --document registry-out/triggers.json --archive private-live/archive \
+  --expected-head-file triggers-head.txt --publish
+```
+
+GitLab uses the same existing registry CLI (`python -m registry
+pipeline-checkpoint ... --git --platform gitlab`) and a last-commit comparison on
+the protected trigger file. Its existing logging job persists the projection in
+`data/state/pipeline_triggers.json` on the archive branch and exports a bounded
+private `pipeline-observations.json` artifact. The registry job revalidates those
+raw observations, including signatures, and recomputes from its protected
+checkpoint rather than trusting an imported verification flag or run projection.
+Set `LOGGING_CORE_PATH` to the existing automation-logging package in the registry
+CI image (default `/opt/automation-builder/automation-logging`); no new service is
+required. Both the logs project and observation artifacts must remain private.
+A missing package, missing/stale checkpoint or denied branch write fails closed.

@@ -282,7 +282,7 @@ def _skew(entry: dict, order: list[str]) -> bool:
 
 
 def build_admin(m: dict, config: dict, health: dict[str, dict], signals: list[dict], manifest_text: str,
-                pending_triggers: list[dict], status_data: dict | None = None) -> str:
+                pending_triggers: list[dict], status_data: dict | None = None, pipeline_runs=None) -> str:
     order = rings_of(m)
     autos = m.get("automations") or {}
     actions = build_actions(m)
@@ -369,6 +369,6 @@ On-demand triggers skip the MR (no manifest change) and go to a protected <code>
 </div>
 <script type="application/json" id="admin-data">{json_for_script(data)}</script>"""
     from . import manage
-    body += manage.panel(m, config)
+    body += manage.panel(m, config, pipeline_runs)
     return layout("Admin", body, config=config, active="admin", manifest_text=manifest_text,
                   extra_js=f"<script>{ADMIN_JS}</script><script>{manage.SCRIPT}</script>", status_data=status_data)

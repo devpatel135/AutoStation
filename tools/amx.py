@@ -16,6 +16,7 @@
     python tools/amx.py doctor                                              diagnose this machine
     python tools/amx.py status                                              installed automations and last runs
     python tools/amx.py studio [--port N] [--project dir]                   AUTOSTATION Studio design surface
+    python tools/amx.py private-fleet sync|serve ...                       current-user private detailed fleet views
     python tools/amx.py deployment-plan init|check ...                     prepare existing provider deployment settings
     python tools/amx.py qualification initialize|record|check ...             optional installer evidence
     python tools/amx.py cancel <automation> --run-id ... --reason ...           exact local run only
@@ -55,6 +56,7 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     py = sys.executable
     table = {
+        "private-fleet": lambda: run([py, T / "private_fleet.py", *rest]),
         "deployment-plan": lambda: run([py, T / "deployment_plan.py", *rest]),
         "qualification": lambda: run([py, T / "qualification.py", *rest]),
         "cancel": lambda: run([py, "-m", "wrapper_core", "cancel", *rest]),

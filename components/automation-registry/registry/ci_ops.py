@@ -239,31 +239,48 @@ def run_action(env: dict, manifest_path: Path, *, api: GitLab | None = None, dry
     triggers_rel = str(Path(manifest_rel).parent / store.TRIGGERS_FILE).replace("\\", "/").lstrip("./")
     result: dict = {"ok": True, "action": action, "target": target or "fleet", "actor": actor, "changed": False}
 
+    from . import policy
+    policy.authorize(m, env, action, target, ops.ACTION_PARAMS)
+    principal = None
+    if action in ('pipeline-approve', 'pipeline-reject'):
+        access = m.get('operator_access') or {}
+        if access.get('enforced') is not True:
+            raise OpError('Pipeline decisions require enforced explicit operator_access policy')
+        if env.get('GITHUB_ACTIONS') == 'true':
+            principal = 'github:' + env.get('GITHUB_ACTOR', '')
+        elif env.get('GITLAB_CI') == 'true':
+            principal = 'gitlab:' + env.get('GITLAB_USER_LOGIN', '')
+        else:
+            raise OpError('Pipeline decisions require trusted provider CI identity')
+    # A pipeline name is not a permission tunnel into another team's automation.
+    if action in ('upsert-pipeline', 'pipeline-run', 'pipeline-approve', 'pipeline-reject'):
+        definition = params if action == 'upsert-pipeline' else (m.get('pipelines') or {}).get(target, {})
+        if isinstance(definition, dict) and isinstance(definition.get('steps'), list):
+            for step in definition['steps']:
+                if isinstance(step, dict) and isinstance(step.get('automation'), str):
+                    policy.authorize(m, env, 'trigger-add' if action == 'pipeline-run' else 'pipeline-use',
+                                     step['automation'], ops.ACTION_PARAMS)
+
     doc = None
-    if action in ("trigger-add", "pipeline-run"):
+    if action in ("trigger-add", "pipeline-run", "pipeline-approve", "pipeline-reject"):
         if api:
             text = api.get_file(triggers_rel, TRIGGERS_BRANCH)
             doc = store.load_triggers_text(text) if text else {"schema_version": 1, "triggers": []}
         else:
             doc = store.load_triggers(mp.parent / store.TRIGGERS_FILE)
-    from . import policy
-    policy.authorize(m, env, action, target, ops.ACTION_PARAMS)
-    # A pipeline name is not a permission tunnel into another team's automation.
-    if action in ('upsert-pipeline', 'pipeline-run'):
-        definition = params if action == 'upsert-pipeline' else (m.get('pipelines') or {}).get(target, {})
-        if isinstance(definition, dict) and isinstance(definition.get('steps'), list):
-            for step in definition['steps']:
-                if isinstance(step, dict) and isinstance(step.get('automation'), str):
-                    policy.authorize(m, env, 'pipeline-use' if action == 'upsert-pipeline' else 'trigger-add',
-                                     step['automation'], ops.ACTION_PARAMS)
 
-    res = ops.apply_action(m, action, target, reason, params, triggers_doc=doc, actor=actor)
+    res = ops.apply_action(m, action, target, reason, params, triggers_doc=doc, actor=actor, approval_principal=principal)
     result.update(summary=res.summary, mr_title=res.mr_title)
     if not (res.manifest_changed or res.triggers_changed):
         return result
     result["changed"] = True
 
     if action in ("trigger-add", "pipeline-run"):
+        from wrapper_core.pipelines import validate_control
+        try:
+            validate_control(m,doc)
+        except (ValueError,TypeError,AttributeError) as exc:
+            raise OpError(f'Unsafe public trigger document: {exc}') from exc
         text = json.dumps(doc, indent=2, sort_keys=True) + "\n"
         if not dry_run:
             if api:

@@ -37,6 +37,7 @@ function parseArgs(argv) {
     else if (a === '--channel') o.channel = val();
     else if (a === '--from-file') o.fromFile = val();
     else if (a === '--url') o.url = val();
+    else if (a === '--private-inputs') o.privateInputs = true;
     else if (a === '--force') o.force = true;
     else if (a === '--help' || a === '-h') o.help = true;
     else if (!a.startsWith('--') && !o.url) o.url = a;
@@ -116,7 +117,7 @@ async function run(argv, deps = {}) {
       if (!fs.existsSync(tmp)) { stderr.write('nothing was recorded (no codegen output file)\n'); return 1; }
       text = fs.readFileSync(tmp, 'utf8');
     }
-    const result = recorder.convert(text, { name: opts.name, url: opts.url || undefined, now: deps.now });
+    const result = recorder.convert(text, { name: opts.name, url: opts.url || undefined, now: deps.now, privateInputs: opts.privateInputs });
     const written = recorder.writeProject(result.files, opts.out, { fs, force: opts.force });
     stdout.write(`\nConverted ${result.total} step(s) -> ${opts.out}\n`);
     for (const f of written) stdout.write(`  ${f}\n`);

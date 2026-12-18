@@ -261,3 +261,21 @@ test('writeProject: writes all files, refuses a non-empty dir without force', (t
 test('jsStr / unquote round-trip awkward strings', () => {
   for (const s of ["it's", 'a\\b', 'line\nbreak', 'quote"d', '']) assert.equal(rec.unquote(rec.jsStr(s)), s, JSON.stringify(s));
 });
+
+test('private-input Studio conversion drops typed values, URL paths, raw assertions and warnings', () => {
+  const text = `import { test } from '@playwright/test';
+  test('recorded', async ({ page }) => {
+    await page.goto('https://example.org/private/SECRET_PATH?token=SECRET_QUERY');
+    await page.getByLabel('Username').fill('SECRET_USERNAME');
+    await page.getByLabel('Password').fill('SECRET_PASSWORD');
+    await page.keyboard.type('SECRET_KEYBOARD');
+    await expect(page.getByText('SECRET_ASSERTION')).toBeVisible();
+    await page.getByRole('button', {name:'Continue'}).click();
+  });`;
+  const out = rec.convert(text, {name:'automation-private',privateInputs:true,url:'https://example.org/private/SECRET_PATH?token=SECRET_QUERY'});
+  const files = JSON.stringify(out.files);
+  assert.equal(files.includes('SECRET_'), false);
+  assert.match(out.files['main.js'], /example\.org\//);
+  assert.match(out.files['main.js'], /Continue/);
+  assert.match(out.files['main.js'], /throw/);
+});

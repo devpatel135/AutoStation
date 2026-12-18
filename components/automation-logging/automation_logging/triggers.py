@@ -54,7 +54,14 @@ def _pipeline_definition(manifest, name):
     rings = {s.get('ring') for s in steps}
     if len(rings) != 1 or not rings <= {'dev', 'pilot', 'broad'}:
         return None
-    for step in steps:
+    if type(definition.get('require_authenticated_runs',False)) is not bool:
+        return None
+    from wrapper_core.pipelines import validate_options
+    for index, step in enumerate(steps):
+        try:
+            validate_options(definition, step, index)
+        except (ValueError, TypeError):
+            return None
         entry = (manifest.get('automations') or {}).get(step.get('automation')) or {}
         poll = [s.get('id') for s in (entry.get('schedule') or {}).get('slots', []) if isinstance(s, dict) and s.get('type') == 'poll']
         if entry.get('status') != 'active' or not (entry.get('rings') or {}).get(step.get('ring')) or step.get('slot') not in poll or not _safe_params(step.get('params', {})):
@@ -84,13 +91,16 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
         by_id[t["id"]] = t
         stats["added"] += 1
 
+    from .pipeline_runs import Projection
+    projection = Projection(existing if isinstance(existing, dict) else {}, manifest, now, add, _pipeline_definition, _pipeline_digest)
+
     def depth_of(run: dict) -> int:
         tid = run.get("trigger_id")
         return int((by_id.get(tid) or {}).get("depth", 0)) if tid else 0
 
     window_start = now - RUN_WINDOW
     def process(run: dict) -> None:
-        if analytics._end(run) < window_start or run["status"] in ("halted_paused", "skipped_maintenance", "cancelled"):
+        if analytics._end(run) < window_start or run["status"] in ("halted_paused", "skipped_maintenance"):
             return
         depth = depth_of(run) + 1
         # Named chains require explicit operator lineage. Ordinary runs never start a pipeline.
@@ -108,15 +118,10 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
                 steps = definition['steps']
                 current = steps[step_index]
                 if (run.get('automation') == current['automation'] and run.get('slot') == current['slot']
-                        and run.get('ring') == current['ring'] and parent.get('ring') == current['ring']
-                        and current.get('on_status', 'success') in ('any', run.get('status'))
-                        and step_index + 1 < len(steps) and depth <= MAX_CHAIN_DEPTH):
-                    following = steps[step_index + 1]
-                    add(_entry(following['automation'], following['slot'], dict(following.get('params') or {}),
-                               now, 'pipeline:' + pipeline_name, step_index + 1,
-                               pipeline=pipeline_name, pipeline_run=run['pipeline_run'], pipeline_step=step_index + 1,
-                               pipeline_digest=run['pipeline_digest'], ring=current['ring'], source_run_id=run['run_id']),
-                        ('pipeline', pipeline_name, run['pipeline_run'], step_index + 1, run['pipeline_digest']))
+                        and run.get('ring') == current['ring'] and parent.get('ring') == current['ring']):
+                    projection.observe(run, parent, definition, depth)
+        if run['status'] == 'cancelled':
+            return  # never advance any chain on cancellation
         # 1. manifest rules
         for target, entry in autos.items():
             for i, rule in enumerate((entry or {}).get("triggers") or []):
@@ -185,6 +190,7 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
                        f"operator:{req.get('requested_by', 'unknown')}", 0 if lineage else 1, requested_by=req.get("requested_by"), **lineage),
                 ("operator", f.name, f.read_bytes().hex()))
 
+    projection.recover()
     cutoff = now - RETENTION
     kept = {}
     for tid, t in by_id.items():
@@ -196,7 +202,7 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
             stats["pruned"] += 1
             continue
         kept[tid] = t
-    doc = {"schema_version": 1, "generated_at": iso(now),
+    doc = {"schema_version": 1, "generated_at": iso(now), "pipeline_runs": projection.runs,
            "triggers": sorted(kept.values(), key=lambda t: (t["created_at"], t["id"]))}
     return doc, stats
 

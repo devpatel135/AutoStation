@@ -20,6 +20,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from fastapi.responses import Response
 from wrapper_core import miniyaml
+from . import source_assets
 
 MAX_FILES, MAX_FILE, MAX_TOTAL, MAX_ZIP = 100, 250000, 750000, 700000
 NAME = re.compile(r'automation-[a-z0-9]+(?:-[a-z0-9]+)*\Z')
@@ -87,7 +88,7 @@ def safe_path(name):
         reject(lower not in FORBIDDEN and not lower.startswith('.env') and not
                re.fullmatch(r'(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?', lower), 'Secret, dependency or reserved path is not permitted', 400)
         reject(not part.startswith('.') or part in {'.github', '.gitlab-ci.yml', '.gitignore', '.gitattributes', '.editorconfig'}, 'Hidden source files are not supported', 400)
-    reject(Path(parts[-1]).suffix.casefold() in EXTENSIONS or parts[-1] in {'LICENSE', '.gitignore', '.gitattributes', '.editorconfig'}, 'Only supported text source/assets may be imported or edited', 400)
+    reject((Path(parts[-1]).suffix.casefold() in EXTENSIONS or source_assets.binary_path(name)) or parts[-1] in {'LICENSE', '.gitignore', '.gitattributes', '.editorconfig'}, 'Only supported text source/assets may be imported or edited', 400)
     reject(not name.casefold().endswith(('.key', '.pem', '.pfx', '.p12', '.dpapi')), 'Secret files cannot be imported', 400)
     return name
 
@@ -117,7 +118,12 @@ def validate(files, expected=None):
     reject(isinstance(files, dict) and 1 <= len(files) <= MAX_FILES, 'Project must contain 1–100 text files')
     seen, total, prefixes = set(), 0, {}
     for name, text in files.items():
-        check_text(name, text)
+        if isinstance(text, bytes):
+            safe_path(name)
+            reject(source_assets.binary_path(name), 'Only supported binary data assets are permitted')
+            source_assets.check_png(text)
+        else:
+            check_text(name, text)
         key = name.casefold()
         reject(key not in seen, 'Source paths collide on case-insensitive filesystems')
         seen.add(key)
@@ -126,7 +132,7 @@ def validate(files, expected=None):
             reject(prefix.casefold() not in prefixes or prefixes[prefix.casefold()] == prefix,
                    'Source directories collide on case-insensitive filesystems')
             prefixes[prefix.casefold()] = prefix
-        total += len(text.encode('utf-8'))
+        total += len(text if isinstance(text, bytes) else text.encode('utf-8'))
     reject(total <= MAX_TOTAL, 'Project exceeds 750000 source bytes')
     reject(not any('/'.join(name.split('/')[:i]).casefold() in seen for name in files for i in range(1, len(name.split('/')))), 'A source path cannot be both a file and a directory')
     reject('automation.yaml' in files, 'Project needs automation.yaml')
@@ -144,6 +150,7 @@ def validate(files, expected=None):
     if 'autostation.settings.json' in files:
         from .project_settings import validate_config
         validate_config(json.loads(files['autostation.settings.json']), name)
+    source_assets.validate(files)
     return descriptor
 
 
@@ -183,7 +190,7 @@ def read_files(directory):
                 with open(item, 'rb') as source:
                     raw = source.read(MAX_FILE + 1)
                 reject(len(raw) <= MAX_FILE, 'Source file exceeds supported size')
-                files[relative] = raw.decode('utf-8')
+                files[relative] = raw if source_assets.binary_path(relative) else raw.decode('utf-8')
             except UnicodeError:
                 raise HTTPException(status_code=422, detail='Only UTF-8 text assets are supported') from None
             reject(len(files) <= MAX_FILES, 'Project contains too many files')
@@ -192,12 +199,14 @@ def read_files(directory):
 
 
 def digest(files):
-    return hashlib.sha256(json.dumps(files, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+    canonical = {path: ({'binary_sha256': hashlib.sha256(value).hexdigest(), 'size': len(value)} if isinstance(value, bytes) else value) for path, value in files.items()}
+    return hashlib.sha256(json.dumps(canonical, sort_keys=True, separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
 
 
 def summary(directory, contents=False):
     files = read_files(directory)
-    return {'name': directory.name, 'digest': digest(files), 'files': files if contents else sorted(files),
+    return {'name': directory.name, 'digest': digest(files), 'files': {k: v for k, v in files.items() if isinstance(v, str)} if contents else sorted(files),
+            'assets': source_assets.asset_manifest(files)['assets'],
             'runtime': miniyaml.loads(files['automation.yaml']).get('runtime', 'python')}
 
 
@@ -217,13 +226,16 @@ def register(directory):
         return False
 
 
-def import_zip(encoded):
+def import_zip(encoded, expected_sha256=None):
     reject(isinstance(encoded, str) and len(encoded) <= MAX_ZIP * 4 // 3 + 4, 'ZIP import exceeds supported size')
     try:
         raw = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error):
         raise HTTPException(status_code=422, detail='Import must be a base64 ZIP') from None
     reject(len(raw) <= MAX_ZIP, 'ZIP import exceeds supported size')
+    if expected_sha256 is not None:
+        reject(isinstance(expected_sha256, str) and re.fullmatch(r'[0-9a-f]{64}', expected_sha256), 'Expected archive SHA-256 must be 64 lowercase hexadecimal characters')
+        reject(hashlib.sha256(raw).hexdigest() == expected_sha256, 'Draft ZIP digest does not match the reviewed handoff', 409)
     files, folded, total = {}, set(), 0
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -244,9 +256,10 @@ def import_zip(encoded):
                 reject(total <= MAX_TOTAL, 'ZIP expanded size exceeds source limit')
                 data = archive.read(member)
                 reject(len(data) == member.file_size, 'ZIP size mismatch')
-                files[name] = data.decode('utf-8')
+                files[name] = data if source_assets.binary_path(name) else data.decode('utf-8')
     except (zipfile.BadZipFile, UnicodeError, RuntimeError, NotImplementedError):
         raise HTTPException(status_code=422, detail='Import must be an unencrypted UTF-8 source ZIP') from None
+    source_assets.add_manifest(files)
     descriptor = validate(files)
     name = descriptor['name']
     with locked() as root:
@@ -257,7 +270,7 @@ def import_zip(encoded):
             for path, text in files.items():
                 destination = stage / path
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                destination.write_bytes(text.encode('utf-8'))
+                destination.write_bytes(text if isinstance(text, bytes) else text.encode('utf-8'))
             (stage / MARKER).write_text(name, encoding='utf-8')
             os.replace(stage, target)
         return summary(target, True)
@@ -270,6 +283,7 @@ def edit(name, path, text, expected):
         reject(isinstance(expected, str) and digest(files) == expected, 'Project changed; reload before saving', 409)
         path = safe_path(path)
         reject(path in files, 'Editor updates existing project files only', 404)
+        reject(isinstance(files[path], str), 'Binary data assets are read-only in the text editor')
         check_text(path, text)
         files[path] = text
         validate(files, name)
@@ -290,6 +304,31 @@ def edit(name, path, text, expected):
         return summary(directory, True)
 
 
+def declare_dependencies(name, expected, config):
+    with locked():
+        directory = project_dir(name)
+        files = read_files(directory)
+        reject(isinstance(expected, str) and digest(files) == expected, 'Project changed; reload before saving', 409)
+        try:
+            text = json.dumps(config, sort_keys=True, indent=2, allow_nan=False) + '\n'
+        except (ValueError, TypeError):
+            raise HTTPException(422, 'Invalid dependency declaration') from None
+        files[source_assets.DEPENDENCIES] = text
+        validate(files, name)
+        with tempfile.NamedTemporaryFile(mode='wb', dir=directory, prefix='.edit-', delete=False) as handle:
+            staging = Path(handle.name)
+            try:
+                handle.write(text.encode('utf-8')); handle.flush(); os.fsync(handle.fileno())
+            except BaseException:
+                staging.unlink(missing_ok=True)
+                raise
+        try:
+            os.replace(staging, directory/source_assets.DEPENDENCIES)
+        finally:
+            staging.unlink(missing_ok=True)
+        return summary(directory, True)
+
+
 def export(name):
     with locked():
         files = read_files(project_dir(name))
@@ -300,7 +339,7 @@ def export(name):
                 item.compress_type = zipfile.ZIP_DEFLATED
                 item.create_system = 3
                 item.external_attr = 0o100644 << 16
-                archive.writestr(item, text.encode('utf-8'))
+                archive.writestr(item, text if isinstance(text, bytes) else text.encode('utf-8'))
         return output.getvalue()
 
 
@@ -322,8 +361,8 @@ def routes(app):
 
     @app.post('/api/local-projects/import')
     def import_project(body: dict):
-        reject(set(body) == {'archive_base64'}, 'Import requires archive_base64 only')
-        return import_zip(body['archive_base64'])
+        reject(set(body) in ({'archive_base64'}, {'archive_base64','expected_sha256'}), 'Import requires archive_base64 and optional expected_sha256')
+        return import_zip(body['archive_base64'], body.get('expected_sha256'))
 
     @app.get('/api/local-projects/{name}')
     def read_project(name: str):
@@ -334,6 +373,11 @@ def routes(app):
     def write_project(name: str, body: dict):
         reject(set(body) == {'path', 'content', 'digest'}, 'Save requires path, content and digest')
         return edit(name, body['path'], body['content'], body['digest'])
+
+    @app.put('/api/local-projects/{name}/dependencies')
+    def dependencies(name: str, body: dict):
+        reject(set(body) == {'digest','declaration'}, 'Provide digest and dependency declaration')
+        return declare_dependencies(name, body['digest'], body['declaration'])
 
     @app.post('/api/local-projects/{name}/export')
     def export_project(name: str):

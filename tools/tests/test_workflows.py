@@ -71,7 +71,8 @@ def test_installer_workflow_publishes_the_download_and_smoke_tests_the_browser_r
     assert "installers-latest" in text and "build_framework_bundle.py" in text
     assert r"execution-framework\node\node.exe" in text and "account_selected" in text
     assert real("installer-dev.yml") == []
-    assert "LOGGING_TOKEN" in text and "/NORUN" in text      # smoke must not pollute live logs
+    assert "LOGGING_TOKEN: ${{ secrets.LOGGING_TOKEN }}" not in text
+    assert "logging-enroll" in text and "/NORUN" in text  # public binaries contain no shared upload/read credential
 
 
 def test_release_enters_dev_and_stays_append_only():
@@ -174,3 +175,39 @@ def test_native_mac_regressions_and_pages_authoring_syntax_are_in_existing_ci():
     assert {'os': 'macos-latest', 'python': '3.12'} in matrix['include']
     steps = workflow['jobs']['node']['steps']
     assert any('find components tools -name "*.js"' in step.get('run', '') for step in steps)
+
+
+def test_pipeline_checkpoint_and_privacy_are_in_existing_pages_publish_path():
+    import yaml
+    workflow=yaml.safe_load((WORKFLOWS/'site.yml').read_text())
+    build=workflow['jobs']['build'];steps=build['steps']
+    names=[step.get('name','') for step in steps]
+    checkpoint=names.index('Checkpoint durable pipeline state before signing and publication')
+    signing=next(i for i,name in enumerate(names) if name.startswith('Sign the registry manifest'))
+    publish=names.index('Build the site (with the live data)')
+    assert checkpoint<signing<publish
+    assert build['permissions']['contents']=='write'
+    assert "refs/heads/main" in build['if']
+    step=steps[checkpoint]
+    assert 'continue-on-error' not in step
+    assert '--expected-head-file triggers-head.txt' in step['run'] and '--publish' in step['run']
+    assert any('--for-publish' in item.get('run','') for item in steps)
+    ingest=next(item for item in steps if item.get('id')=='ingest')
+    assert '--manifest' in ingest['run'] and '--replay-state' in ingest['run']
+
+
+def test_private_operational_issue_guard_in_existing_health_path():
+    source=(WORKFLOWS/'health.yml').read_text()
+    assert '--require-private-repo' in source
+    assert 'AUTOSTATION_OPS_ISSUES_REPOSITORY' in source
+
+
+def test_gitlab_templates_keep_operational_payloads_out_of_pages():
+    logging=(ROOT/'components/automation-logging/.gitlab-ci.yml').read_text()
+    registry=(ROOT/'components/automation-registry/.gitlab-ci.yml').read_text()
+    assert 'publish-aggregate --archive' in logging
+    assert 'access: developer' in logging
+    assert '--replay-state .telemetry/receipts.sqlite' in logging
+    assert '--signals logging-out/' not in registry
+    assert '--runs logging-out/' not in registry
+    assert '--observations logging-out/pipeline-observations.json' in registry

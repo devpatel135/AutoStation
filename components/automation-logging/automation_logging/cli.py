@@ -24,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--remote", help="logging repo URL/path (git)")
     i.add_argument("--from", dest="src", help="DirTransport root (dir)")
     i.add_argument("--out", required=True, help="archive directory")
+    i.add_argument("--manifest", default=None, help="Reviewed registry enrollment manifest")
+    i.add_argument("--replay-state", default=None, help="Persistent protected CI-only replay receipt database")
     i.add_argument("--keep-refs", action="store_true", help="git: do not delete processed refs")
     i.add_argument("--max-refs", type=int, default=2000, help="git: process at most this many refs per run (rest wait for the next run)")
 
@@ -54,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     common(t)
     t.add_argument("--out", required=True)
     t.add_argument("--requests", default=None)
+    t.add_argument("--base-document")
+    t.add_argument("--observations-out")
 
     b = sub.add_parser("build", help="run the whole pipeline")
     common(b)
@@ -96,7 +100,15 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("--out", default=None, help="write output to file instead of stdout")
     au.add_argument("--now", default=None, help="ISO timestamp (testing)")
 
+    pub=sub.add_parser("publish-aggregate",help="Public-only aggregate view using the existing dashboard theme")
+    pub.add_argument("--archive",required=True);pub.add_argument("--manifest");pub.add_argument("--out",required=True)
+    pub.add_argument("--days",type=int,default=30)
     args = p.parse_args(argv)
+    if args.cmd=="publish-aggregate":
+        from .pipeline import load_manifest
+        from .public_projection import publish
+        print(json.dumps(publish(args.archive,load_manifest(args.manifest),args.out,args.days)))
+        return 0
 
     if args.cmd == "audit":
         from . import audit as _audit
@@ -111,8 +123,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "ingest":
-        from . import ingest
-        stats = ingest.ingest(args.source, args.out, remote=args.remote, src_dir=args.src, **({"delete": not args.keep_refs, "max_refs": args.max_refs} if args.source == "git" else {}))
+        from . import ingest, pipeline
+        stats = ingest.ingest(args.source, args.out, remote=args.remote, src_dir=args.src, manifest=pipeline.load_manifest(args.manifest) if args.manifest else None, replay_state=args.replay_state, **({"delete": not args.keep_refs, "max_refs": args.max_refs} if args.source == "git" else {}))
         print(json.dumps(stats, indent=2))
         return 1 if stats["errors"] else 0
 
@@ -167,7 +179,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "triggers":
         manifest = pipeline.load_manifest(args.manifest)
         data = analytics.load_archive(args.archive, now)
+        if args.base_document:
+            from .common import write_json
+            current=read_json(args.out,{})
+            base=read_json(args.base_document,{})
+            by_id={item['id']:item for item in current.get('triggers',[]) if isinstance(item,dict) and item.get('id')}
+            for item in base.get('triggers',[]):
+                if isinstance(item,dict) and item.get('id'):
+                    by_id.setdefault(item['id'],item)
+            states=dict(base.get('pipeline_runs') or {})
+            states.update(current.get('pipeline_runs') or {})
+            write_json(args.out,{'schema_version':1,'triggers':list(by_id.values()),'pipeline_runs':states})
         print(json.dumps(triggers.run(data, manifest, now, args.out, args.requests)))
+        if args.observations_out:
+            from datetime import timedelta
+            records=[{k:v for k,v in item.items() if k not in {'_path','_trust','_authenticated','telemetry_trust'}}
+                     for item in data.runs if analytics._end(item)>=now-timedelta(hours=24)]
+            text=json.dumps(records,sort_keys=True,allow_nan=False)
+            if len(records)>2000 or len(text.encode())>20_000_000:
+                raise ValueError('Pipeline observations exceed 2000 records / 20 MB; narrow the archive window')
+            from .common import write_json
+            write_json(args.observations_out,records)
         return 0
     if args.cmd == "program":
         from . import program

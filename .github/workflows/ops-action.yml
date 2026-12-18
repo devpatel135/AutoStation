@@ -17,6 +17,10 @@ on:
           - delete-pipeline
           - decommission
           - pipeline-run
+          - pipeline-approve
+          - pipeline-reject
+          - device-enroll
+          - device-revoke
           - pause
           - cancel-run
           - resume
