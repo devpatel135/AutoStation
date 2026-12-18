@@ -151,7 +151,7 @@ def _requires(desc: dict | None) -> dict:
 
 def build(repo: Path, manifest_path: Path, out: Path, artifacts_dir: Path | None = None, bootstrap: bool = False,
           bootstrap_rings: str = "all", default_owner: str = "automation-platform@example.com",
-          write_manifest: Path | None = None, new_dir: Path | None = None, auto_promote: bool = False) -> dict:
+          write_manifest: Path | None = None, new_dir: Path | None = None, auto_promote: bool = False, native_artifacts_dir: Path | None = None) -> dict:
     repo, manifest_path, out = Path(repo), Path(manifest_path), Path(out)
     pkg = _package_module()
     m = copy.deepcopy(store.load_manifest(manifest_path))
@@ -254,6 +254,15 @@ def build(repo: Path, manifest_path: Path, out: Path, artifacts_dir: Path | None
                 a_entry["status"], a_entry["paused_reason"] = "active", ""
                 added.append(f"{aname} activated (first release)")
 
+    # Existing Pages builds recover native variants from the same append-only branch.
+    from native_framework_release import merge as merge_native
+    for native_root, incoming in ((artifacts_dir, False), (native_artifacts_dir, True)):
+        if native_root:
+            try:
+                merge_native(m, native_root, out, new_dir, new_files, incoming=incoming)
+            except (ValueError, OSError, KeyError, TypeError, zipfile.BadZipFile) as exc:
+                errors.append(f"native framework: {exc}")
+
     report = checks.validate_all(m, allow_placeholders=False, artifacts_dir=out)
     errors += [f"manifest: {e}" for e in report.errors]
     triggers_src = manifest_path.parent / store.TRIGGERS_FILE
@@ -280,6 +289,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--manifest", default=None, help="source-of-truth manifest (default components/automation-registry/manifest.yaml)")
     ap.add_argument("--out", default="registry-out")
     ap.add_argument("--artifacts-dir", default=None, help="checkout of the registry-artifacts branch (contains artifacts/...)")
+    ap.add_argument("--native-artifacts-dir", default=None, help="validated native release ZIPs and sidecars from the native release job")
     ap.add_argument("--new-dir", default=None, help="write NEW zips here (artifacts/...) so CI can push them to registry-artifacts")
     ap.add_argument("--write-manifest", default=None, help="write the regenerated manifest back to this path (when changed and valid)")
     ap.add_argument("--bootstrap", action="store_true")
@@ -291,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     manifest = Path(a.manifest) if a.manifest else Path(a.repo) / "components" / "automation-registry" / "manifest.yaml"
     res = build(Path(a.repo), manifest, Path(a.out), Path(a.artifacts_dir) if a.artifacts_dir else None, a.bootstrap, a.bootstrap_rings,
                 a.default_owner, Path(a.write_manifest) if a.write_manifest else None, Path(a.new_dir) if a.new_dir else None,
-                a.auto_promote)
+                a.auto_promote, Path(a.native_artifacts_dir) if a.native_artifacts_dir else None)
     for line in res["added"]:
         print("added  ", line)
     for line in res["reused"]:

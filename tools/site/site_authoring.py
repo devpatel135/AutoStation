@@ -42,6 +42,30 @@ def authoring_body() -> str:
 <p class="sub" id="authoring-project-revision">Load a registered project before editing.</p>
 <button class="btn primary" id="authoring-project-save" type="button" disabled>Save local file</button>
 <button class="btn" id="authoring-project-export" type="button" disabled>Export reviewed source ZIP</button>
+<details class="more"><summary>Connections and non-secret defaults</summary><div class="ibody">
+<p>Credentials stay in the current OS account's native vault. Exported source contains references only. Source setup does not enroll an installed automation's runtime profile.</p>
+<label for="authoring-connection-alias">Connection alias</label><input id="authoring-connection-alias" autocomplete="off">
+<label for="authoring-connection-kind">Format</label><select id="authoring-connection-kind"><option value="raw">Raw credential</option><option value="username-password">Username/password</option></select>
+<label for="authoring-connection-value">Raw credential</label><input id="authoring-connection-value" type="password" autocomplete="new-password">
+<label for="authoring-connection-user">Username (pair format only)</label><input id="authoring-connection-user" autocomplete="off">
+<label for="authoring-connection-password">Password (pair format only)</label><input id="authoring-connection-password" type="password" autocomplete="new-password">
+<button class="btn" id="authoring-connection-save" type="button" disabled>Store or rotate native credential</button>
+<label for="authoring-connections">Reference readiness</label><select id="authoring-connections"></select>
+<button class="btn" id="authoring-connection-delete" type="button" disabled>Delete selected credential</button>
+<button class="btn" id="authoring-connection-enroll" type="button" disabled>Prepare installed-profile enrollment</button>
+<button class="btn" id="authoring-settings-refresh" type="button" disabled>Refresh readiness</button>
+<pre id="authoring-connection-usage" tabindex="0"></pre>
+<label for="authoring-parameters">Non-secret defaults (JSON)</label><textarea id="authoring-parameters" rows="5" spellcheck="false">{}</textarea>
+<button class="btn" id="authoring-parameters-save" type="button" disabled>Save defaults</button>
+<p class="sub">Python uses <code>wrapper_core.activities.project_settings.load(Path(__file__).parent)</code>: <code>.param()</code> respects run overrides, while <code>.raw()</code> and <code>.credential()</code> resolve native references. Setup does not contact target services.</p>
+</div></details>
+<details class="more"><summary>Prepare existing GitHub source review</summary><div class="ibody">
+<p>Commands only: nothing is copied, committed, pushed or sent. Review the diff and run tests before manually running the desired commands.</p>
+<label for="authoring-handoff-repository">GitHub owner/repository</label><input id="authoring-handoff-repository" autocomplete="off">
+<label for="authoring-handoff-checkout">Existing checkout beneath home</label><input id="authoring-handoff-checkout" autocomplete="off">
+<label for="authoring-handoff-branch">New codex/ branch</label><input id="authoring-handoff-branch" autocomplete="off">
+<button class="btn" id="authoring-handoff-prepare" type="button" disabled>Prepare manual draft PR commands</button>
+<pre id="authoring-handoff-output" tabindex="0"></pre></div></details>
 <p class="sub">Exports omit local caches, Git metadata and dependency folders; known secret files, private keys and dependency install hooks are refused. Review all source for confidential data before sharing. Binary assets and arbitrary archives are not supported.</p>
 </div></details>
 <p class="sub">Your LLM endpoint must be configured for the design chain. API-based scaffolding and recorder commands remain available from <a href="#/docs/GETTING_STARTED">Getting started</a>.</p>

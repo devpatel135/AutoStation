@@ -939,7 +939,7 @@ def fix_from_doctor(results: List[dict], paths: Optional[Paths] = None, dry_run:
 # ---------------------------------------------------------------------------------------------------- CLI: remediate
 def _latest_error(paths: Paths, name: str) -> Optional[dict]:
     last = read_json(paths.last_run_file(name), None)
-    if not isinstance(last, dict) or last.get("status") in (None, "success", "partial", "skipped_maintenance", "halted_paused"):
+    if not isinstance(last, dict) or last.get("status") in (None, "success", "partial", "skipped_maintenance", "halted_paused", "cancelled"):
         return None
     rid = str(last.get("run_id") or "")
     if not re.fullmatch(r"[A-Za-z0-9T.-]{8,60}", rid):

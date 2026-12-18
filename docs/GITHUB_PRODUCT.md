@@ -82,7 +82,8 @@ definition and choose Run a named pipeline to queue its first step through the
 protected triggers branch. Ordinary unrelated runs do not start a named chain.
 
 Following steps retain pipeline/run/step provenance, ring and exact definition
-digest. Disabling, deleting or editing a definition prevents old lineage from
+digest bound to the selected release versions/checksums. Promotion, rollback,
+disabling, deleting or editing a definition prevents old lineage from
 advancing; deliberately start another run after reviewing the change. Existing
 polling, logging and publication latency applies. These are event chains over the
 existing trigger model: they do not provide a durable distributed transaction
@@ -156,3 +157,27 @@ configuration for team data; do not assume an operator policy makes public Pages
 private. Native credential adapters replace development fallbacks for real local
 secrets. Sensitive values do not belong in metadata, workflow inputs or pipeline
 params. Existing runbooks remain the recovery and support reference.
+
+For native-vault references, parameter defaults and source handoff, see
+[local connections](LOCAL_CONNECTIONS.md). Payloads opt into the tested Python/Node
+settings helper; arbitrary existing code is not silently rewritten.
+
+## Team setup, stopping work and recovery
+
+Use `python tools/amx.py deployment-plan init --help` to prepare the existing
+provider configuration locally. It validates desired settings and emits reviewable
+fragments; actual membership, protections and Pages visibility still need provider
+verification. See [onboarding](DEPLOYMENT_ONBOARDING.md).
+
+Pause retains its future-run semantics. [Exact-run cancellation](CANCELLATION.md)
+adds local control and a reviewed `cancel-run` manifest operation; remote delivery
+uses existing signed registry publication and is subject to its latency.
+
+[Recovery checkpoints](BACKUP_RESTORE.md) preserve supported control/design state
+and optional quarantined local business state. Restoring never installs schedules,
+executes packages or silently replays uncertain queue work. The source-to-runtime
+contracts are mapped in [integration](INTEGRATION_MAP.md).
+
+After upgrading the platform to this release-bound pipeline format, start new named
+pipeline runs. Previously queued definition-only fingerprints intentionally no
+longer match; they must not silently continue under different payload releases.

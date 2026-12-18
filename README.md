@@ -10,6 +10,10 @@ sessions, deterministic Python/Node templates and bounded local source import/ed
 Windows/macOS per-automation choices backed by release metadata; macOS downloads stay unavailable until a matching
 signed installer has actual qualification evidence. Existing Windows development downloads remain available.
 
+Local connection references/defaults, exact-run cancellation, onboarding planning and
+offline recovery now integrate with those same source, registry and runtime paths.
+See the [integration map](docs/INTEGRATION_MAP.md) for contracts and supported limits.
+
 See [product usage](docs/GITHUB_PRODUCT.md) and [shipping status](docs/SHIPPING_STATUS.md) for the exact behavior,
 validation evidence and remaining native-installation checks. These changes do not by themselves qualify every automation
 or installer for production. Signing identities can be added later; start with the

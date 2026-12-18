@@ -25,7 +25,7 @@ DEFAULTS = {
     "late_window_h": 24,      # a run this long after the expected time still counts as that slot's run (Task Scheduler runs a missed
                               # slot as soon as the machine is back on: a laptop that was off at the time is late, not 'missed')
 }
-_UNCOUNTED = ("halted_paused", "skipped_maintenance")
+_UNCOUNTED = ("halted_paused", "skipped_maintenance", "cancelled")
 _FAILED = ("failed", "self_heal_failed")
 
 
@@ -187,7 +187,7 @@ def status_counts(runs: list[dict]) -> dict:
     counted = [r for r in runs if r["status"] not in _UNCOUNTED]
     ok = sum(1 for r in counted if r["status"] in ("success", "partial"))
     return {"total": len(runs), "success": c["success"], "partial": c["partial"], "failed": c["failed"] + c["self_heal_failed"],
-            "hung": c["hung"], "halted_paused": c["halted_paused"], "skipped_maintenance": c["skipped_maintenance"],
+            "hung": c["hung"], "cancelled": c["cancelled"], "halted_paused": c["halted_paused"], "skipped_maintenance": c["skipped_maintenance"],
             "success_rate": _rate(ok, len(counted))}
 
 

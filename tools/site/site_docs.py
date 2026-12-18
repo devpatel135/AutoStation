@@ -15,9 +15,14 @@ from registry.portal import markdown
 # Everything else in docs/ and the component READMEs stay on GitHub (links to them become GitHub links).
 KNOWN = [
     ("GETTING_STARTED", "Start here", "From a process to a running pilot automation"),
+    ("INTEGRATION_MAP", "Security and design", "Existing Pages, pipeline and runtime integration contracts"),
+    ("DEPLOYMENT_ONBOARDING", "Start here", "Prepare team settings using the existing Git-native deployment"),
+    ("BACKUP_RESTORE", "Operate", "Local recovery checkpoints and offline restoration"),
+    ("CANCELLATION", "Operate", "Pause future work and cancel an exact active run"),
     ("VALIDATION", "Security and design", "Local regression and native build evidence with remaining limits"),
     ("QUALIFICATION", "Operate", "Record internal installer evidence and later production qualification"),
     ("DEVELOPMENT_RELEASE", "Operate", "Build unsigned internal candidates and use current-user authentication"),
+    ("LOCAL_CONNECTIONS", "Build", "Native local connection references, defaults and manual source handoff"),
     ("GITHUB_PRODUCT", "Start here", "Create and operate automations in the existing GitHub application"),
     ("SHIPPING_STATUS", "Security and design", "Implementation traceability and remaining release qualification"),
     ("RUNBOOKS", "Operate", "Kill-switch, rollback, triage, rotation, decommission"),

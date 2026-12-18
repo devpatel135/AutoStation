@@ -284,6 +284,10 @@ async def run_step_ws(websocket: WebSocket, session_id: str, step_name: str) -> 
 
 from . import local_projects
 local_projects.routes(app)
+from . import project_settings
+project_settings.routes(app)
+from . import handoff
+handoff.routes(app)
 
 
 # ── Static files (UI) ─────────────────────────────────────────────────────────

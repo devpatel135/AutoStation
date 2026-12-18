@@ -410,7 +410,7 @@ def test_named_pipeline_provenance_and_slot_ring_filter(registry):
                   {'automation':'auto-b','slot':'poll','ring':'pilot'}]}
     registry.manifest['pipelines']={'daily':definition}
     registry.save()
-    digest=hashlib.sha256(json.dumps(definition,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    digest=__import__('wrapper_core.manifest',fromlist=['pipeline_digest']).pipeline_digest(registry.manifest,'daily')
     provenance={'pipeline':'daily','pipeline_run':'a'*32,'pipeline_step':0,'pipeline_digest':digest}
     (registry.root/'triggers.json').write_text(json.dumps({'triggers':[
         {'id':'wrong-ring','automation':'auto-a','slot':'poll','ring':'broad','params':{}},
@@ -429,8 +429,9 @@ def test_pipeline_endpoint_ignores_disabled_or_edited_definition(registry):
     setup_reg(registry, schedule={'timezone':'UTC','slots':[{'id':'poll','type':'poll','every_minutes':5}]})
     definition={'model':'event-chain','enabled':True,'steps':[{'automation':'auto-a','slot':'poll','ring':'pilot'},
                   {'automation':'auto-b','slot':'poll','ring':'pilot'}]}
+    manifest={'pipelines':{'daily':definition}}
     trigger={'id':'pipeline-first','automation':'auto-a','slot':'poll','ring':'pilot','pipeline':'daily',
-             'pipeline_run':'a'*32,'pipeline_step':0,'pipeline_digest':hashlib.sha256(json.dumps(definition,sort_keys=True,separators=(',',':')).encode()).hexdigest()}
+             'pipeline_run':'a'*32,'pipeline_step':0,'pipeline_digest':__import__('wrapper_core.manifest',fromlist=['pipeline_digest']).pipeline_digest(manifest,'daily')}
     (registry.root/'triggers.json').write_text(json.dumps({'triggers':[trigger]}))
     manifest={'pipelines':{'daily':definition}}
     assert selfheal.pending_triggers(Paths(),str(registry.root),None,'auto-a',manifest)==[trigger]

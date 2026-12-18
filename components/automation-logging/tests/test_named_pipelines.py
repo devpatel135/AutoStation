@@ -15,7 +15,7 @@ def setup():
     manifest['pipelines']={'daily':definition}
     first = {'id':'operator-1','automation':names[0],'slot':'poll','params':{},'created_at':(NOW-timedelta(hours=1)).isoformat(),
              'source':'operator','depth':0,'pipeline':'daily','pipeline_run':'a'*32,'pipeline_step':0,
-             'pipeline_digest':triggers._pipeline_digest(definition),'ring':'pilot'}
+             'pipeline_digest':triggers._pipeline_digest(manifest, 'daily'),'ring':'pilot'}
     return manifest, first
 
 
@@ -88,3 +88,10 @@ def test_operator_registry_output_is_accepted_as_pipeline_lineage():
     successor=next(t for t in updated['triggers'] if t['pipeline_step']==1)
     assert successor['pipeline_run']==first['pipeline_run']
     assert successor['ring']==first['ring']=='pilot'
+
+
+def test_release_change_stops_existing_pipeline_lineage():
+    manifest, first = setup()
+    manifest['automations']['auto-b']['rings']['pilot'] = '9.9.9'
+    doc, stats = triggers.compute({'triggers': [first]}, data_of(outcome(first)), manifest, NOW)
+    assert stats['added'] == 0

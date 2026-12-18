@@ -31,6 +31,7 @@ function lazy(name, loader) {
   } });
 }
 
+lazy('projectSettings', () => require('./lib/project-settings'));
 lazy('browser', () => require('./lib/browser'));
 lazy('cdp', () => require('./lib/cdp'));
 lazy('resilience', () => require('./lib/resilience'));

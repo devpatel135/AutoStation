@@ -69,7 +69,7 @@ def test_pipeline_save_run_lineage_and_delete(manifest):
     trigger = doc['triggers'][0]
     assert trigger['pipeline'] == 'invoice-chain' and trigger['pipeline_step'] == 0 and trigger['depth'] == 0
     assert trigger['automation'] == 'auto-a' and trigger['ring'] == 'dev'
-    assert trigger['pipeline_digest'] == hashlib.sha256(json.dumps(manifest['pipelines']['invoice-chain'],sort_keys=True,separators=(',', ':')).encode()).hexdigest()
+    assert trigger['pipeline_digest'] == __import__('wrapper_core.manifest', fromlist=['pipeline_digest']).pipeline_digest(manifest, 'invoice-chain')
     ops.apply_action(manifest, 'delete-pipeline', 'invoice-chain', 'Retire chain')
     assert 'invoice-chain' not in manifest['pipelines']
 

@@ -31,6 +31,9 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
         python: ["3.9", "3.12"]
+        include:
+          - os: macos-latest
+            python: "3.12"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -56,7 +59,7 @@ jobs:
           node-version: 20
       - name: Syntax check every JS file
         shell: bash
-        run: find components -name "*.js" -not -path "*/node_modules/*" -print0 | xargs -0 -n1 node --check
+        run: find components tools -name "*.js" -not -path "*/node_modules/*" -print0 | xargs -0 -n1 node --check
       - name: Framework + automation tests
         run: |
           cd components/execution-framework && node --test

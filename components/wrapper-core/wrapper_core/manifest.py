@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import hashlib
+import json
 from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -288,3 +290,26 @@ def validate(m: dict) -> list[str]:
             if f and not versions.satisfies(str(f), req.get("execution_framework")):
                 errs.append(f"ring {ring}: automation {name} {av} requires execution_framework {req.get('execution_framework')} but ring has {f}")
     return errs
+
+
+def pipeline_digest(manifest: dict, name: str) -> str:
+    """Bind a chain to its definition AND selected immutable automation releases.
+
+    Promotion, rollback or artifact replacement invalidates already queued lineage;
+    explicitly start a new reviewed run instead of mixing releases mid-chain.
+    """
+    definition = (manifest.get('pipelines') or {}).get(name)
+    if not isinstance(definition, dict) or not isinstance(definition.get('steps'), list):
+        raise ManifestError('Invalid pipeline definition')
+    releases = []
+    for step in definition['steps']:
+        if not isinstance(step, dict) or not isinstance(step.get('automation'), str) or not isinstance(step.get('ring'), str):
+            raise ManifestError('Invalid pipeline step')
+        entry = automation(manifest, step['automation']) or {}
+        version = (entry.get('rings') or {}).get(step['ring'])
+        record = (entry.get('versions') or {}).get(version) or {}
+        releases.append({'automation': step['automation'], 'ring': step['ring'],
+                         'version': version, 'sha256': record.get('sha256'),
+                         'platforms': entry.get('platforms')})
+    raw = json.dumps({'definition': definition, 'releases': releases}, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    return hashlib.sha256(raw.encode()).hexdigest()

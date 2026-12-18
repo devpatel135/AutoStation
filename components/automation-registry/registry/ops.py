@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import copy
 import math
-import hashlib
-import json
 import re
 import uuid
+from datetime import timedelta
+from wrapper_core.util import utcnow, iso
+from wrapper_core import cancellation, manifest as wc_manifest
 from dataclasses import dataclass, field
 
 from wrapper_core import versions
@@ -169,6 +170,21 @@ def pause(m: dict, name: str, reason: str) -> OpResult:
     return OpResult("pause", name, [f"{name}: status active -> paused ({reason})",
                                     "wrapper-core halts it at the next self-heal check; no payload runs"],
                     f"registry: PAUSE {name} - {reason[:60]}", reason)
+
+
+def cancel_run(m: dict, name: str, run_id: str, reason: str) -> OpResult:
+    entry = _need_automation(m, name)
+    reason = clean_reason(reason, required=True)
+    now = utcnow()
+    try:
+        value = cancellation.validate({'run_id': run_id, 'requested_at': iso(now),
+            'expires_at': iso(now + timedelta(hours=1)), 'reason': reason})
+    except ValueError as exc:
+        raise OpError(str(exc)) from exc
+    entry['cancellation'] = value
+    return OpResult('cancel-run', name, [f'Cancel exact run {run_id} after reviewed manifest publication',
+        'Requires a connected endpoint with pinned registry keys; external effects cannot be undone'],
+        f'registry: cancel run {run_id} of {name}', reason)
 
 
 def resume(m: dict, name: str, reason: str) -> OpResult:
@@ -450,7 +466,7 @@ def run_pipeline(m, target, reason, params, doc, actor):
                          source="pipeline-operator", requested_by=actor)
     result.extra["trigger"].update({"pipeline": target, "pipeline_run": uuid.uuid4().hex, "pipeline_step": 0,
                                     "ring": first["ring"], "depth": 0,
-                                    "pipeline_digest": hashlib.sha256(json.dumps(m["pipelines"][target], sort_keys=True, separators=(",", ":")).encode()).hexdigest()})
+                                    "pipeline_digest": wc_manifest.pipeline_digest(m, target)})
     result.action, result.target = "pipeline-run", target
     result.mr_title = f"registry: run pipeline {target}"
     result.detail = reason
@@ -463,9 +479,10 @@ ACTION_PARAMS = {
     "new-automation": {"owner", "description", "owner_team", "classification", "platforms"},
     "edit-automation": _EDIT_FIELDS,
     "upsert-pipeline": _PIPELINE_FIELDS, "delete-pipeline": set(), "pipeline-run": set(),
+    "cancel-run": {"run_id"},
     "promote": {"to", "version"}, "rollback": {"ring", "to"}, "trigger-add": {"slot", "params"},
 }
-MANIFEST_ACTIONS = {"new-automation", "edit-automation", "upsert-pipeline", "delete-pipeline", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "promote", "rollback"}
+MANIFEST_ACTIONS = {"cancel-run", "new-automation", "edit-automation", "upsert-pipeline", "delete-pipeline", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "promote", "rollback"}
 
 
 def apply_action(m: dict, action: str, target: str, reason: str = "", params: dict | None = None,
@@ -492,6 +509,8 @@ def apply_action(m: dict, action: str, target: str, reason: str = "", params: di
         if triggers_doc is None:
             raise OpError("pipeline-run requires the protected trigger document")
         return run_pipeline(m, target, reason, params, triggers_doc, actor)
+    if action == "cancel-run":
+        return cancel_run(m, target, params.get("run_id"), reason)
     if action == "pause":
         return pause(m, target, reason)
     if action == "resume":

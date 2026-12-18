@@ -21,7 +21,7 @@ def panel(manifest, config):
 <div class="field"><label for="managed-action">Change</label><select id="managed-action">
 <option value="new-automation">Register an automation</option><option value="edit-automation">Edit metadata or schedule</option>
 <option value="upsert-pipeline">Create or edit an event-chain pipeline</option><option value="delete-pipeline">Remove an event-chain pipeline</option>
-<option value="pipeline-run">Run a named pipeline</option></select></div>
+<option value="pipeline-run">Run a named pipeline</option><option value="cancel-run">Cancel an exact active run</option></select></div>
 <div class="field"><label for="managed-target">Automation or pipeline name</label><input id="managed-target" maxlength="63" autocomplete="off"></div>
 <div class="field"><label for="managed-reason">Reason for the change</label><input id="managed-reason" maxlength="300" autocomplete="off" required></div>
 <div class="field"><label for="managed-params">Configuration (JSON; no secrets)</label><textarea id="managed-params" rows="12" spellcheck="false"></textarea></div>
@@ -47,13 +47,14 @@ SCRIPT = r'''
     'upsert-pipeline': {description:'Explain the chain',owner:'team@example.com',model:'event-chain',enabled:false,steps:[
       {automation:'automation-first',ring:'dev',slot:'poll',params:{},on_status:'success'},
       {automation:'automation-second',ring:'dev',slot:'poll',params:{},on_status:'success'}]},
-    'delete-pipeline': {}, 'pipeline-run': {}
+    'delete-pipeline': {}, 'pipeline-run': {}, 'cancel-run': {run_id:'COPY-EXACT-RUN-ID'}
   };
   var help = {
     'new-automation':'Registration creates a paused registry entry. Publish the tested payload through the existing automation project workflow before promoting or resuming it.',
     'edit-automation':'Edit descriptive metadata, ownership, catalog fields, supported platforms or the schedule. Artifact versions and deployment rings use the existing release controls.',
     'upsert-pipeline':'Event chains have 2–4 distinct automations in one ring, all using poll slots. Each source step advances on its on_status outcome. They use existing signed triggers, polling and advisory telemetry; they are not a durable transaction engine. Enable only after review.',
     'delete-pipeline':'Removal stops future advancement. It does not undo completed actions or terminate an already running payload.',
+    'cancel-run':'Requests exact-run termination through a reviewed manifest change. Requires pinned registry keys and a connected updated runtime; publication latency applies and external effects cannot be undone.',
     'pipeline-run':'Queues the first step of an enabled, reviewed pipeline through the protected triggers branch. Later steps retain lineage and the exact pipeline definition digest.'
   };
   function choose() { el('params').value = JSON.stringify(examples[el('action').value], null, 2); el('help').textContent = help[el('action').value]; el('result').replaceChildren(); }

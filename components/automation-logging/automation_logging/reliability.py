@@ -30,7 +30,7 @@ from datetime import datetime, timedelta
 
 from .common import SEVERITY_ORDER, fingerprint, iso, parse_iso, percentile
 
-UNCOUNTED = ("halted_paused", "skipped_maintenance")
+UNCOUNTED = ("halted_paused", "skipped_maintenance", "cancelled")
 FAIL = ("failed", "self_heal_failed", "hung")
 OK = ("success", "partial")
 SKIP_SLOTS = ("adhoc", "dev")

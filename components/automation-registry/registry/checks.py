@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wrapper_core import manifest as wc_manifest
-from wrapper_core import miniyaml, versions
+from wrapper_core import cancellation, miniyaml, versions
 from wrapper_core.paths import CLASSIFICATIONS
 
 from . import jsonschema_lite
@@ -21,7 +21,7 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _TZ = re.compile(r"^(UTC|GMT|[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2})$")
 _KNOWN_AUTOMATION_KEYS = {"description", "owner", "owner_team", "systems", "data_classification", "status",
                           "paused_reason", "llm_allowed_classification", "rings", "versions", "schedule",
-                          "error_handling", "notify_on_complete", "triggers", "catalog", "platforms", "installers"}
+                          "error_handling", "notify_on_complete", "triggers", "catalog", "platforms", "installers", "cancellation"}
 _TRIGGER_STATUSES = ("success", "failed", "partial", "any")
 
 
@@ -133,6 +133,11 @@ def _extra(m: dict, rep: Report, allow_placeholders: bool) -> None:
     for name, entry in autos.items():
         entry = entry or {}
         label = f"automation {name}"
+        if "cancellation" in entry:
+            try:
+                cancellation.validate(entry["cancellation"])
+            except ValueError as exc:
+                rep.errors.append(f"{label}: {exc}")
         owner = str(entry.get("owner") or "")
         if owner and not _EMAIL.match(owner):
             rep.errors.append(f"{label}: owner {owner!r} is not an email address (alerts are routed by it)")

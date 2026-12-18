@@ -96,6 +96,12 @@ def check_text(name, text):
     safe_path(name)
     reject(isinstance(text, str) and '\0' not in text and len(text.encode('utf-8')) <= MAX_FILE, 'Source file must be bounded UTF-8 text')
     reject(not SECRET.search(text), 'Private key or access-key material is not permitted')
+    if name == 'autostation.settings.json':
+        from .project_settings import validate_config
+        try:
+            validate_config(json.loads(text))
+        except (ValueError, RecursionError):
+            raise HTTPException(status_code=422, detail='Invalid project settings JSON') from None
     if name.casefold().endswith('package.json'):
         try:
             package = json.loads(text)
@@ -135,6 +141,9 @@ def validate(files, expected=None):
     reject(isinstance(runtime, str) and runtime in {'python', 'node'}, 'Only Python and Node project sources are supported')
     safe_path(entry)
     reject(entry in files and entry.endswith('.py' if runtime == 'python' else ('.js', '.mjs', '.cjs')), 'Entrypoint is missing or incompatible')
+    if 'autostation.settings.json' in files:
+        from .project_settings import validate_config
+        validate_config(json.loads(files['autostation.settings.json']), name)
     return descriptor
 
 

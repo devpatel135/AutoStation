@@ -41,7 +41,7 @@ def deterministic(record: dict) -> str:
 
 def build(record: dict, use_llm: bool = True) -> tuple[str, str]:
     """Return (synopsis, source) where source is 'llm' or 'deterministic'."""
-    if use_llm and record.get("status") not in ("halted_paused", "skipped_maintenance"):
+    if use_llm and record.get("status") not in ("halted_paused", "skipped_maintenance", "cancelled"):
         events = [e for e in record.get("events", []) if e.get("event") != "llm_call"]
         ctx = json.dumps({"automation": record.get("automation"), "status": record.get("status"),
                           "duration_ms": record.get("duration_ms"), "items": record.get("items"),

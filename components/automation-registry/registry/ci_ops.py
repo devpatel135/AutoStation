@@ -218,7 +218,15 @@ def _parse_env(env: dict) -> tuple[str, str, str, dict, str | None]:
         raise OpError("PARAMS must be a JSON object, e.g. {\"to\": \"pilot\"}")
     if not isinstance(params, dict):
         raise OpError("PARAMS must be a JSON object")
-    return action, target, reason, params, env.get("GITLAB_USER_LOGIN") or env.get("GITHUB_ACTOR") or None
+    # Match the trusted-provider precedence used by policy.authorize. A stale or
+    # unrelated provider variable must not misattribute a reviewed cancellation.
+    if env.get("GITHUB_ACTIONS") == "true":
+        actor = env.get("GITHUB_ACTOR")
+    elif env.get("GITLAB_CI") == "true":
+        actor = env.get("GITLAB_USER_LOGIN")
+    else:
+        actor = env.get("GITLAB_USER_LOGIN") or env.get("GITHUB_ACTOR")
+    return action, target, reason, params, actor or None
 
 
 def run_action(env: dict, manifest_path: Path, *, api: GitLab | None = None, dry_run: bool = False,

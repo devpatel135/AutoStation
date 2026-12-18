@@ -64,8 +64,9 @@ def _pipeline_definition(manifest, name):
     return definition
 
 
-def _pipeline_digest(definition):
-    return hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+def _pipeline_digest(manifest, name):
+    from wrapper_core.manifest import pipeline_digest
+    return pipeline_digest(manifest, name)
 
 
 def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, now: datetime,
@@ -89,7 +90,7 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
 
     window_start = now - RUN_WINDOW
     def process(run: dict) -> None:
-        if analytics._end(run) < window_start or run["status"] in ("halted_paused", "skipped_maintenance"):
+        if analytics._end(run) < window_start or run["status"] in ("halted_paused", "skipped_maintenance", "cancelled"):
             return
         depth = depth_of(run) + 1
         # Named chains require explicit operator lineage. Ordinary runs never start a pipeline.
@@ -102,7 +103,7 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
             if (definition and type(step_index) is int and 0 <= step_index < len(definition['steps'])
                     and all(run.get(k) == parent.get(k) for k in lineage)
                     and isinstance(run.get('pipeline_run'), str) and re.fullmatch(r'[0-9a-f]{32}', run['pipeline_run'])
-                    and run.get('pipeline_digest') == _pipeline_digest(definition)
+                    and run.get('pipeline_digest') == _pipeline_digest(manifest, pipeline_name)
                     and now - RETENTION <= parse_iso(parent.get('created_at')) <= now + timedelta(minutes=5)):
                 steps = definition['steps']
                 current = steps[step_index]
@@ -173,7 +174,7 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
                 definition = _pipeline_definition(manifest, req.get('pipeline'))
                 first = (definition or {}).get('steps', [{}])[0]
                 if (not definition or req.get('pipeline_step') != 0
-                        or req.get('pipeline_digest') != _pipeline_digest(definition)
+                        or req.get('pipeline_digest') != _pipeline_digest(manifest, req.get('pipeline'))
                         or not isinstance(req.get('pipeline_run'), str) or not re.fullmatch(r'[0-9a-f]{32}', req['pipeline_run'])
                         or req['automation'] != first.get('automation') or req.get('slot') != first.get('slot')
                         or req.get('ring') != first.get('ring')):

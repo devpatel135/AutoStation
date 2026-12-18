@@ -16,6 +16,8 @@ on:
       - "components/automation-registry/**"
       - "tools/build_registry.py"
       - "tools/build_framework_bundle.py"
+      - "tools/native_bundle.py"
+      - "tools/native_framework_release.py"
       - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
@@ -32,7 +34,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  native-framework:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    # macos-15 is GitHub's standard Apple Silicon runner. No Intel asset is advertised.
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20.18.1"
+      - name: Prepare locked native framework without package lifecycle scripts
+        run: |
+          test "$(uname -m)" = arm64
+          python - <<'PY'
+          import pathlib, shutil
+          source = pathlib.Path('components/execution-framework')
+          shutil.copytree(source, 'native-framework', ignore=shutil.ignore_patterns(
+              '.npmrc', '.gitignore', '.gitlab-ci.yml', 'test', 'tools', 'node_modules', 'node', '__pycache__'))
+          PY
+          npm ci --prefix native-framework --omit=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          rm -rf native-framework/node_modules/.bin
+          mkdir -p native-framework/node
+          cp "$(command -v node)" native-framework/node/node
+          NODE_LICENSE="$(dirname "$(dirname "$(command -v node)")")/LICENSE"
+          test -f "$NODE_LICENSE"
+          cp "$NODE_LICENSE" native-framework/node/LICENSE-node.txt
+          chmod 755 native-framework/node/node
+      - name: Verify native inputs and build deterministic registry variant
+        run: python tools/native_framework_release.py --source native-framework --out native-artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-framework-macos-arm64
+          path: native-artifacts/
+          if-no-files-found: error
+          retention-days: 7
   registry:
+    needs: native-framework
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -56,6 +99,10 @@ jobs:
         run: python tools/test_all.py
       - name: Bundle Node + playwright-core into the execution-framework (the shipped runtime)
         run: python tools/build_framework_bundle.py
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-framework-macos-arm64
+          path: native-artifacts
       - name: Fetch the published artifacts branch (empty on the first run)
         id: artifacts
         env:
@@ -75,7 +122,7 @@ jobs:
         run: |
           BOOT=""
           if [ "$BOOTSTRAP_INPUT" = "true" ] || [ "${{ steps.artifacts.outputs.exists }}" = "false" ]; then BOOT="--bootstrap"; fi
-          python tools/build_registry.py --out registry-out --artifacts-dir ../ra --new-dir new-artifacts \
+          python tools/build_registry.py --out registry-out --artifacts-dir ../ra --new-dir new-artifacts --native-artifacts-dir native-artifacts \
             --write-manifest components/automation-registry/manifest.yaml --bootstrap-rings dev $BOOT
       - name: Publish new packages to registry-artifacts (append-only)
         if: ${{ steps.build.outputs.new != '0' }}

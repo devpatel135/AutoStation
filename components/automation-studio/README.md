@@ -49,3 +49,13 @@ in archive_base64, `GET /api/local-projects/<name>`,
 `PUT /api/local-projects/<name>/file` with path/content/digest, and
 `POST /api/local-projects/<name>/export`. Existing local-host/origin/header checks
 apply. No project API publishes a release or bypasses GitHub approval.
+
+## Native connections and source handoff
+
+The same authoring panel provides native vault setup/deletion, reference-only project
+settings and non-secret parameter defaults. Runtime Python/Node helpers consume
+these settings beneath schedule/run overrides. Source setup is **not** installed
+runtime-profile enrollment, especially on macOS; prepare-only prompt commands are
+available for the actual installed app. Source PR handoff produces manual commands
+only, never copies/pushes/sends. See [local connections](../../docs/LOCAL_CONNECTIONS.md)
+for the exact APIs, namespace boundaries, consumption examples and remaining limits.

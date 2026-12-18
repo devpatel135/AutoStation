@@ -75,7 +75,7 @@ def compute(report: dict, data: analytics.Data, manifest: dict | None, config: d
     for name in sorted(set(autos) | {r["automation"] for r in runs}):
         try:
             mine = [r for r in runs if r["automation"] == name]
-            counted = [r for r in mine if r["status"] not in ("halted_paused", "skipped_maintenance")]
+            counted = [r for r in mine if r["status"] not in ("halted_paused", "skipped_maintenance", "cancelled")]
             ok = sum(1 for r in counted if r["status"] in ("success", "partial"))
             entry = autos.get(name) or {}
             mpi = ((entry.get("catalog") or {}).get("minutes_per_item"))

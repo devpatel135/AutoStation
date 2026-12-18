@@ -42,6 +42,12 @@ class SessionStore:
         if row is None:
             return default
         data = json.loads(row[0])
+        if not data["context"] and 'restored-checkpoint-context-requires-refresh' in data["sources"]:
+            from .context import build_studio_context
+            context = build_studio_context()
+            session = DesignSession(key, data["goal"], context, data["steps"], data["clarifications"])
+            self[key] = session
+            return session
         return DesignSession(key, data["goal"], StudioContext(data["context"], data["sources"]),
                              data["steps"], data["clarifications"])
 

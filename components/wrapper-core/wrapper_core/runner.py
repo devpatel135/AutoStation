@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -16,7 +17,7 @@ from pathlib import Path
 
 from . import evidence as evidence_mod
 from . import manifest as mf
-from . import miniyaml, notify, remediation, runctx, selfheal, transport, versions
+from . import cancellation, miniyaml, notify, remediation, runctx, selfheal, transport, versions
 from . import tray as tray_mod
 from ._version import __version__ as WRAPPER_VERSION
 from .broker import Broker
@@ -29,7 +30,7 @@ from .redact import redacted_json
 from .synopsis import build as build_synopsis
 from .util import hostname, iso, new_run_id, read_json, user_hash, utcnow, write_json
 
-EXIT_OK, EXIT_FAILED, EXIT_HUNG = 0, 1, 2
+EXIT_OK, EXIT_FAILED, EXIT_HUNG, EXIT_CANCELLED = 0, 1, 2, 3
 _SECRET_PREFIXES = ("AUTOSTATION_", "AUTOMAGIX_LOGGING_", "AUTOMAGIX_REGISTRY_TOKEN", "AUTOMAGIX_CRED_", "AMX_CRED_")
 _SECRET_SUFFIXES = ("_TOKEN", "_SECRET", "_KEY", "_PASSWORD", "_PASSWD")
 
@@ -122,14 +123,19 @@ class RunLock:
             self.held = False
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
+def _kill_tree(proc: subprocess.Popen) -> bool:
     try:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=30)
+            result = subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=30)
+            return result.returncode == 0
         else:
-            proc.kill()
+            # Payloads own a new session; terminate descendants as well as parent.
+            os.killpg(proc.pid, signal.SIGKILL)
+            return True
+    except ProcessLookupError:
+        return proc.poll() is not None
     except Exception:  # noqa: BLE001
-        pass
+        return False
 
 
 def _tail(path: Path, n: int = 4000) -> str:
@@ -170,6 +176,9 @@ def build_command(paths: Paths, adir: Path, desc: dict) -> tuple[list[str], dict
         extra_env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(wrapper_dir), os.environ.get("PYTHONPATH", "")]))
         extra_env["PYTHONUTF8"] = "1"
     elif runtime == "node":
+        extra_env["AUTOMAGIX_PYTHON"] = os.environ.get("AUTOMAGIX_PYTHON", sys.executable)
+        extra_env["AUTOMAGIX_PYTHON_FROZEN"] = "1" if getattr(sys, "frozen", False) and extra_env["AUTOMAGIX_PYTHON"] == sys.executable else "0"
+        extra_env["PYTHONPATH"] = str(wrapper_dir)
         node = os.environ.get("AUTOMAGIX_NODE") or str(paths.framework / "node" / ("node.exe" if os.name == "nt" else "node"))
         if not Path(node).exists():
             node = shutil.which("node") or node
@@ -211,10 +220,28 @@ class _Execution:
         self.cfg = cfg
         self.hung_detected = False
         self.timed_out = False
+        self.cancelled = False
+        self.cancel_unconfirmed = False
+        self.control = cancellation.Monitor(paths, name, ctx.run_id, cfg)
         self.exit_code: int | None = None
         self.stderr_tail = ""
 
+    def _check_cancel(self):
+        if self.control.poll():
+            self.cancelled = True
+            self.exit_code = EXIT_CANCELLED
+            raise Escalation("Run cancelled by operator: " + self.control.reason, Category.SYSTEM_UNAVAILABLE, 1)
+
+    def _retry_sleep(self, seconds):
+        remaining = seconds
+        while remaining > 0:
+            self._check_cancel()
+            interval = min(0.25, remaining)
+            _sleep(interval)
+            remaining -= interval
+
     def _launch_once(self) -> None:
+        self._check_cancel()
         cmd, extra = build_command(self.paths, self.adir, self.desc)
         env = scrub_env(os.environ)
         env.update(self.env)
@@ -223,13 +250,31 @@ class _Execution:
         (self.ctx.run_dir / "error.json").unlink(missing_ok=True)
         timeout_s = float(self.desc.get("timeout_s", 1800))
         with open(out_f, "ab") as so, open(err_f, "ab") as se:
-            proc = subprocess.Popen(cmd, cwd=str(self.adir), env=env, stdout=so, stderr=se, stdin=subprocess.DEVNULL)
+            proc = subprocess.Popen(cmd, cwd=str(self.adir), env=env, stdout=so, stderr=se, stdin=subprocess.DEVNULL,
+                                    **({"start_new_session": True} if os.name != "nt" else {}))
             while True:
                 try:
                     self.exit_code = proc.wait(timeout=0.25)
                     break
                 except subprocess.TimeoutExpired:
                     pass
+                try:
+                    self._check_cancel()
+                except Escalation:
+                    # Preserve a hold before termination, including wrapper death.
+                    cancellation.mark_pending(self.paths, self.name, self.ctx.run_id, self.control.reason)
+                    terminated = _kill_tree(proc)
+                    try:
+                        proc.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        terminated = False
+                    if not terminated:
+                        self.cancel_unconfirmed = True
+                        raise Escalation("Cancellation termination unconfirmed; operator containment and reconciliation required",
+                                         Category.SYSTEM_UNAVAILABLE, 1)
+                    cancellation.hold_path(self.paths, self.name).unlink(missing_ok=True)
+                    self.exit_code = EXIT_CANCELLED
+                    raise
                 elapsed_ms = (time.monotonic() - self.started_mono) * 1000
                 if not self.hung_detected and self.hung_after_ms and elapsed_ms > self.hung_after_ms:
                     self.hung_detected = True
@@ -261,7 +306,7 @@ class _Execution:
             raise _exc_for(cat, str(msg))
 
         try:
-            result = run_with_retry(attempt, self.policy, sleep=lambda s: _sleep(s))
+            result = run_with_retry(attempt, self.policy, sleep=self._retry_sleep)
             if isinstance(result, Skipped):  # DATA_ERROR for a whole run: don't retry, report failure
                 return DataError(self.stderr_tail.strip().splitlines()[-1] if self.stderr_tail.strip() else "data error")
             return None
@@ -340,6 +385,9 @@ def run_automation(name: str, slot_id: str | None = None, dry_run: bool = False,
         except Exception as exc:  # noqa: BLE001 - self-heal must never stop an installed payload from running
             log.error("self-heal crashed: %s", exc)
             heal = selfheal.HealResult(ring=ring, errors=[f"self-heal crashed: {type(exc).__name__}"])
+        if cancellation.hold_path(paths, name).exists():
+            heal.halted = True
+            heal.halt_reason = "Unconfirmed cancellation hold: verify worker termination and external effects before removing the local hold"
         m = heal.manifest
         entry = _clean_entry({**selfheal.payload_defaults(paths, name), **_as_dict(mf.automation(m, name) if m else None)})
         schedule = entry.get("schedule")
@@ -528,7 +576,7 @@ def _run_once(paths, cfg, name, slot_id, params, trigger_id, heal, entry, schedu
         log_event("phase", {"name": "execute", "status": "start", "slot": slot_id, "params": sorted(params)})
         ex = _Execution(paths, ctx, name, desc, adir, env, policy, entry, t0, base_ms, hung_ms, cfg)
         failure = ex.execute()
-        if failure is not None and not dry_run and not ex.timed_out:
+        if failure is not None and not dry_run and not ex.timed_out and not ex.cancelled:
             failure, ex = _remediate_and_retry(paths, cfg, name, ctx, record, ex, failure, desc, adir, env, policy, entry, t0, base_ms, hung_ms)
     finally:
         broker.stop()
@@ -549,7 +597,12 @@ def _run_once(paths, cfg, name, slot_id, params, trigger_id, heal, entry, schedu
                            "message": str(err.get("message") or failure)[:500],
                            "traceback_tail": err.get("traceback_tail") or ex.stderr_tail.strip().splitlines()[-6:],
                            "attempts": attempts}
-        status, code = ("hung", EXIT_HUNG) if ex.timed_out else ("failed", EXIT_FAILED)
+        status, code = (("cancelled", EXIT_CANCELLED) if ex.cancelled and not ex.cancel_unconfirmed else
+                        ("hung", EXIT_HUNG) if ex.timed_out else ("failed", EXIT_FAILED))
+        if ex.cancelled:
+            record["error"] = {"category": "SYSTEM_UNAVAILABLE", "type": "CancellationUnconfirmed" if ex.cancel_unconfirmed else "OperatorCancelled",
+                               "message": str(failure)[:500], "attempts": attempts}
+            record["cancellation"] = {"run_id": ctx.run_id, "reason": ex.control.reason}
     try:
         out = finish(record, ctx, status, code)  # synopsis runs here, still under this automation's LLM gate
     finally:

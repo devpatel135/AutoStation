@@ -212,6 +212,15 @@
         "data_classification": { "$ref": "#/$defs/classification" },
         "status": { "enum": ["active", "paused"] },
         "paused_reason": { "type": "string", "maxLength": 300 },
+        "cancellation": {
+          "type": "object", "additionalProperties": false,
+          "required": ["run_id", "requested_at", "expires_at", "reason"],
+          "properties": {
+            "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$" },
+            "requested_at": { "type": "string" }, "expires_at": { "type": "string" },
+            "reason": { "type": "string", "minLength": 1, "maxLength": 300 }
+          }
+        },
         "llm_allowed_classification": { "$ref": "#/$defs/classification" },
         "rings": { "$ref": "#/$defs/ringMap" },
         "versions": {

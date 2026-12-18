@@ -10,6 +10,12 @@ from . import __version__
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "cancel":
+        from . import cancellation
+        return cancellation.main(argv[1:])
+    if argv and argv[0] == "project-settings":
+        from .activities import project_settings
+        return project_settings.main(argv[1:])
     if argv and argv[0] == "secrets":
         from . import secrets
         return secrets.main(argv[1:])
@@ -62,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor", help="diagnose this machine/install (read-only, PASS/WARN/FAIL with fixes; --fix applies the safe ones)")
     sub.add_parser("remediate", help="diagnose the latest failure + the install and apply SAFE fixes (--dry-run to preview)")
     sub.add_parser("debug-bundle", help="write a redacted zip of diagnostics for a support ticket")
+    sub.add_parser("cancel", help="cancel an exact local run (--run-id and --reason required)")
     sub.add_parser("status", help="show installed components and last runs")
     sub.add_parser("heartbeat", help="send a heartbeat now")
     sub.add_parser("apply-pending", help="swap in a staged wrapper-core")

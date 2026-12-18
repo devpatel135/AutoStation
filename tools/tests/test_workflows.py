@@ -165,3 +165,12 @@ def test_py39_checker_detects_the_constructs_it_claims_to():
     probs = check_py39_syntax.check_source(bad)
     assert len(probs) >= 3
     assert check_py39_syntax.check_source("d = {'k': 1}\nx = f\"{d['k']}\"\n") == []
+
+
+def test_native_mac_regressions_and_pages_authoring_syntax_are_in_existing_ci():
+    import yaml
+    workflow = yaml.safe_load((WORKFLOWS / 'ci.yml').read_text())
+    matrix = workflow['jobs']['python']['strategy']['matrix']
+    assert {'os': 'macos-latest', 'python': '3.12'} in matrix['include']
+    steps = workflow['jobs']['node']['steps']
+    assert any('find components tools -name "*.js"' in step.get('run', '') for step in steps)

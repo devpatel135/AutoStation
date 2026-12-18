@@ -16,6 +16,10 @@
     python tools/amx.py doctor                                              diagnose this machine
     python tools/amx.py status                                              installed automations and last runs
     python tools/amx.py studio [--port N] [--project dir]                   AUTOSTATION Studio design surface
+    python tools/amx.py deployment-plan init|check ...                     prepare existing provider deployment settings
+    python tools/amx.py qualification initialize|record|check ...             optional installer evidence
+    python tools/amx.py cancel <automation> --run-id ... --reason ...           exact local run only
+    python tools/amx.py backup|restore ...                                safe offline state recovery checkpoints
 
 LLM design chain (full requirements -> design -> code -> tests -> doc):
     python -m wrapper_core assist design "goal description" [--out dir]
@@ -32,7 +36,7 @@ C = ROOT / "components"
 T = ROOT / "tools"
 STUDIO = C / "automation-studio"
 
-REGISTRY_OPS = {"promote", "rollback", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "trigger-add",
+REGISTRY_OPS = {"cancel-run", "promote", "rollback", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "trigger-add",
                 "new-automation", "add-version", "compat", "build-portal"}
 
 
@@ -51,6 +55,11 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     py = sys.executable
     table = {
+        "deployment-plan": lambda: run([py, T / "deployment_plan.py", *rest]),
+        "qualification": lambda: run([py, T / "qualification.py", *rest]),
+        "cancel": lambda: run([py, "-m", "wrapper_core", "cancel", *rest]),
+        "backup": lambda: run([py, T / "state_backup.py", "backup", *rest]),
+        "restore": lambda: run([py, T / "state_backup.py", "restore", *rest]),
         "scaffold": lambda: run([py, T / "scaffold.py", *rest]),
         "new":      lambda: run([py, T / "guided_new.py", *rest]),
         "testgen":  lambda: run([py, "-m", "wrapper_core", "assist", "test", *rest]),

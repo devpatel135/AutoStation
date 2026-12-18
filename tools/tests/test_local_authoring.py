@@ -22,3 +22,17 @@ def test_final_pages_shell_embeds_local_editor_without_a_second_app(demo_site):
     assert "digest:project.digest" in javascript
     assert "el('project-source').value" in javascript
     assert 'Save local edits before exporting' in javascript
+
+
+def test_final_authoring_view_has_reference_only_settings_and_manual_handoff(demo_site):
+    site, _ = demo_site
+    fleet = json.loads((site / 'views/fleet.json').read_text())['']
+    for key in ('connection-alias', 'connection-value', 'connection-password', 'connections',
+                'parameters', 'parameters-save', 'connection-enroll', 'handoff-prepare', 'handoff-output'):
+        assert 'id="authoring-' + key + '"' in fleet
+    javascript = (site / 'assets/views.js').read_text()
+    assert "el('connection-value').value = ''" in javascript
+    assert "el('connection-password').value = ''" in javascript
+    assert '/enrollment' in javascript and '/handoff' in javascript
+    assert 'Current profile:' in javascript
+    assert 'settings or preparing handoff' in javascript

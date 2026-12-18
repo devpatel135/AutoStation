@@ -19,7 +19,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 REMEDIATION_OUTCOMES = ("fixed", "not_fixed", "skipped", "escalated", "recommended")
 MAX_PLAYBOOKS = 20
-RUN_STATUSES = {"success", "partial", "failed", "halted_paused", "skipped_maintenance", "self_heal_failed", "hung"}
+RUN_STATUSES = {"cancelled", "success", "partial", "failed", "halted_paused", "skipped_maintenance", "self_heal_failed", "hung"}
 MAX_BYTES = {"run": 1_000_000, "heartbeat": 100_000, "lifecycle": 100_000, "evidence": 3_000_000}
 MAX_EVENTS = 5000
 

@@ -8,6 +8,9 @@ already installed: the last cached manifest is used (and the run log records it)
 from __future__ import annotations
 
 import hashlib
+import contextlib
+import errno
+import threading
 import json
 import re
 import os
@@ -468,16 +471,87 @@ class _Untrusted(Exception):
     """The fetched manifest failed signature policy (reason in ``str(exc)``)."""
 
 
+MANIFEST_LOCK_TIMEOUT = 0.25
+_CACHE_THREAD_LOCKS = {}
+
+
+@contextlib.contextmanager
+def _manifest_cache_lock(paths):
+    """Bounded cross-process and in-process serialization; never encloses network I/O.
+
+    Lock ownership is managed by the OS, so process termination releases it without
+    stale PID heuristics. A busy/unavailable lock is a trust failure, never a bypass.
+    """
+    path = paths.state / 'manifest-cache.lock'
+    thread_lock = _CACHE_THREAD_LOCKS.setdefault(str(path.resolve()), threading.Lock())
+    deadline = time.monotonic() + MANIFEST_LOCK_TIMEOUT
+    if not thread_lock.acquire(timeout=MANIFEST_LOCK_TIMEOUT):
+        raise HealError('manifest cache busy; bounded lock acquisition refused')
+    stream = None
+    held = False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink():
+            raise HealError('manifest cache lock must not be a symlink')
+        descriptor = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+        stream = os.fdopen(descriptor, 'r+b')
+        if os.fstat(stream.fileno()).st_size == 0:
+            stream.write(b'0'); stream.flush()
+        while True:
+            try:
+                stream.seek(0)
+                if os.name == 'nt':
+                    import msvcrt
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = True
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise HealError('manifest cache advisory lock unavailable') from exc
+                if time.monotonic() >= deadline:
+                    raise HealError('manifest cache busy; bounded lock acquisition refused') from exc
+                time.sleep(min(.01, max(0, deadline - time.monotonic())))
+        yield
+    except OSError as exc:
+        raise HealError('manifest cache lock I/O failed') from exc
+    finally:
+        try:
+            if stream is not None:
+                try:
+                    if held:
+                        stream.seek(0)
+                        if os.name == 'nt':
+                            import msvcrt
+                            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+                            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+                finally:
+                    stream.close()
+        finally:
+            thread_lock.release()
+
+
 def _read_cached_manifest(paths: Paths, keys: list) -> tuple[bytes, dict]:
+    with _manifest_cache_lock(paths):
+        return _read_cached_manifest_locked(paths, keys)
+
+
+def _read_cached_manifest_locked(paths: Paths, keys: list) -> tuple[bytes, dict]:
     """The cached manifest bytes + parsed manifest, re-verified against the pinned keys when any are configured
     (a tampered cache, or one saved before a key was pinned, is ignored: fail closed)."""
     raw = paths.manifest_cache.read_bytes()
     if keys:
         try:
-            trust.verify_manifest(raw, paths.manifest_sig_cache.read_bytes(), keys)
+            verified = trust.verify_manifest_doc(raw, paths.manifest_sig_cache.read_bytes(), keys)
+            _check_rollback(paths, verified.signed_at, hashlib.sha256(raw).hexdigest())
+            _check_seq(paths, verified)
         except OSError as exc:
             raise HealError("cached manifest has no signature") from exc
-        except trust.TrustError as exc:
+        except (trust.TrustError, _Untrusted) as exc:
             raise HealError(f"cached manifest signature invalid: {exc}") from exc
     try:
         return raw, mf.parse(raw.decode("utf-8"))
@@ -530,14 +604,16 @@ def _remember_seq(paths: Paths, v: "trust.Verified") -> None:
         write_json(paths.manifest_seq, marks)
 
 
-def fetch_manifest(paths: Paths, base: str, token: str | None, notes: list | None = None, cfg: dict | None = None) -> tuple[dict, bool]:
+def fetch_manifest(paths: Paths, base: str, token: str | None, notes: list | None = None, cfg: dict | None = None,
+                   timeout_s: int = 60, retries: int = 3) -> tuple[dict, bool]:
     """Return (manifest, offline). Falls back to the cached copy when the registry is unreachable or its manifest is
     rejected (bad YAML, bad/missing signature, rollback). With a pinned key (``trust``) an unverified manifest is NEVER
     used and never replaces the cache; rejection reasons are appended to ``notes``."""
     log = get_logger(paths)
     keys = trust.configured_keys(cfg)
     try:
-        raw = fetch_bytes(resolve_location("manifest.yaml", base), token, trusted_base=base, max_bytes=MAX_MANIFEST_BYTES)
+        raw = fetch_bytes(resolve_location("manifest.yaml", base), token, trusted_base=base, max_bytes=MAX_MANIFEST_BYTES,
+                          timeout_s=timeout_s, retries=retries)
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -549,7 +625,7 @@ def fetch_manifest(paths: Paths, base: str, token: str | None, notes: list | Non
         if keys:
             try:
                 sig_raw = fetch_bytes(resolve_location("manifest.yaml.sig", base), token, retries=1, trusted_base=base,
-                                      max_bytes=64 * 1024)
+                                      max_bytes=64 * 1024, timeout_s=timeout_s)
             except HealError as exc:
                 raise _Untrusted(f"signature file unavailable ({exc})") from exc
             try:
@@ -557,22 +633,27 @@ def fetch_manifest(paths: Paths, base: str, token: str | None, notes: list | Non
                 signed_at = verified.signed_at
             except trust.TrustError as exc:
                 raise _Untrusted(str(exc)) from exc
-            _check_rollback(paths, signed_at, hashlib.sha256(raw).hexdigest())
-            _check_seq(paths, verified)
         else:
             log.warning("registry manifest is unsigned and no registry key is pinned (set registry_pubkeys in platform.json)")
-        try:
-            if sig_raw is not None:
-                atomic_write_text(paths.manifest_sig_cache, sig_raw.decode("utf-8"))
-            else:
-                paths.manifest_sig_cache.unlink(missing_ok=True)
-            atomic_write_text(paths.manifest_cache, text)
+        with _manifest_cache_lock(paths):
+            # The floor may have advanced while this process performed HTTP/verification.
             if keys:
-                atomic_write_text(paths.manifest_signed_at, signed_at + "\n")
-                if verified is not None:
-                    _remember_seq(paths, verified)
-        except OSError as exc:
-            log.warning("cannot cache manifest: %s", exc)
+                _check_rollback(paths, signed_at, hashlib.sha256(raw).hexdigest())
+                _check_seq(paths, verified)
+            try:
+                # Persist replay protection before the pair: a partial/crashed write is
+                # rejected on fallback, never allowed to lower an accepted trust floor.
+                if keys:
+                    atomic_write_text(paths.manifest_signed_at, signed_at + "\n")
+                    if verified is not None:
+                        _remember_seq(paths, verified)
+                if sig_raw is not None:
+                    atomic_write_text(paths.manifest_sig_cache, sig_raw.decode("utf-8"))
+                else:
+                    paths.manifest_sig_cache.unlink(missing_ok=True)
+                atomic_write_text(paths.manifest_cache, text)
+            except OSError as exc:
+                raise HealError('cannot commit coherent manifest cache/trust state') from exc
         return m, False
     except _Untrusted as exc:
         log.error("manifest signature invalid: %s", exc)
@@ -793,10 +874,14 @@ def _wants_triggers(entry: dict) -> bool:
 def _signed_extra_sha(paths: Paths, name: str, keys: list) -> str | None:
     """The sha256 the registry operator signed for ``name`` (from the cached, re-verified manifest + signature document)."""
     try:
-        v = trust.verify_manifest_doc(paths.manifest_cache.read_bytes(), paths.manifest_sig_cache.read_bytes(), keys)
-    except (OSError, trust.TrustError):
+        with _manifest_cache_lock(paths):
+            raw = paths.manifest_cache.read_bytes()
+            v = trust.verify_manifest_doc(raw, paths.manifest_sig_cache.read_bytes(), keys)
+            _check_rollback(paths, v.signed_at, hashlib.sha256(raw).hexdigest())
+            _check_seq(paths, v)
+            return v.extras.get(name)
+    except (OSError, trust.TrustError, HealError, _Untrusted):
         return None
-    return v.extras.get(name)
 
 
 def pending_triggers(paths: Paths, base: str, token: str | None, automation: str, manifest: dict | None = None) -> list[dict]:
@@ -841,7 +926,10 @@ def pending_triggers(paths: Paths, base: str, token: str | None, automation: str
         definition = definitions.get(t['pipeline'])
         if not isinstance(definition, dict) or definition.get('model') != 'event-chain' or definition.get('enabled') is not True:
             return False
-        expected = hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        try:
+            expected = mf.pipeline_digest(manifest, t['pipeline'])
+        except (mf.ManifestError, ValueError, TypeError):
+            return False
         step = t.get('pipeline_step')
         steps = definition.get('steps') or []
         if not isinstance(steps, list):

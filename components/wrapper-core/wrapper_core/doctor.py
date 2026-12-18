@@ -100,7 +100,7 @@ def run_checks(paths: Paths | None = None, online: bool = True) -> list[dict]:
         if not last:
             add(f"last run: {name}", WARN, "has not run yet", "run it now:  python -m wrapper_core run " + name)
         else:
-            ok = last.get("status") in ("success", "partial", "skipped_maintenance", "halted_paused")
+            ok = last.get("status") in ("success", "partial", "skipped_maintenance", "halted_paused", "cancelled")
             add(f"last run: {name}", PASS if ok else FAIL, f"{last.get('status')} at {last.get('ended_at')}",
                 "" if ok else f"see {paths.logs / 'wrapper.log'} and the run folder under {paths.runs}")
         if paths.status_file(name).exists():

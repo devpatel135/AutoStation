@@ -12,9 +12,9 @@ the enterprise option if you later move the control plane to GitLab; the manifes
         PR ──▶ security ─────▶ dependency-review (GitHub-owned) + audits
 
  push to main
-   ├─▶ release ──▶ tests ─▶ build_registry.py ─▶ NEW immutable zips ─▶ branch `registry-artifacts` (append-only)
+   ├─▶ release ──▶ native ARM64 framework + tests ─▶ build_registry.py ─▶ NEW immutable zips ─▶ branch `registry-artifacts` (append-only)
    │                              └────▶ manifest (new releases enter dev) ─▶ committed to main [skip ci]
-   ├─▶ installers ──▶ NSIS installer (bundled Python, Node + Playwright, MinGit) ─▶ smoke: silent install, real headless-Edge run, uninstall
+   ├─▶ installers ──▶ Windows NSIS + native macOS candidates (bundled runtime) ─▶ smoke: silent install, real headless-Edge run, uninstall
    │                              └────▶ attestation, SBOM, release notes ─▶ Release `installers-latest` (<automation>-setup.exe + .sha256)
    └─▶ site ──▶ registry (signed when REGISTRY_SIGNING_SEED exists) + live logs ─▶ dashboards ─▶ GitHub Pages
                    ├─ /registry/  manifest.yaml(.sig), triggers.json, artifacts/      ◀── endpoints self-heal from here
@@ -34,8 +34,8 @@ the enterprise option if you later move the control plane to GitLab; the manifes
 |---|---|---|---|
 | `ci.yml` | push to main, pull request | `hygiene` (tools/check_workflows.py with a real YAML parser, tools/pin_actions.py --check, tools/check_secrets.py, py3.9 syntax), every Python suite (3.9/3.12, Windows+Linux), Node syntax + tests, end-to-end walkthrough | nothing |
 | `pr.yml` | pull request | Path labels (`area:*`, `registry-change`, `security-sensitive`), a `size:*` label and one sticky comment (promotion checklist, risk notes). Reads changed files through the API, never runs PR code; labelling is skipped on fork PRs | `GITHUB_TOKEN` |
-| `release.yml` | push to `main` touching `components/**`, manual | Tests, `tools/build_registry.py` (immutability enforced), appends new zips to `registry-artifacts`, places new versions in dev; pilot and broad require explicit promotion and commits the manifest to `main` | `contents: write` |
-| `installer-dev.yml` (`installers`) | push to builder/wrapper-core/automation paths, manual | Builds the NSIS installer on Windows, smoke-tests install/run/uninstall, writes the SBOM (`autostation-sbom.cdx.json`) and release notes (`tools/release_notes.py`), attests build provenance, publishes to the rolling `installers-latest` release | `contents: write`, `id-token: write`, `attestations: write`; `LOGGING_TOKEN` makes it a connected build; `AUTOSTATION_REGISTRY_PUBKEY` pins the signing key |
+| `release.yml` | push to `main` touching `components/**`, manual | Native macOS ARM64 framework job plus tests, `tools/build_registry.py` (immutability enforced), appends new zips to `registry-artifacts`, places new versions in dev; pilot and broad require explicit promotion and commits the manifest to `main` | `contents: write` |
+| `installer-dev.yml` (`installers`) | push to builder/wrapper-core/automation paths, manual | Builds the Windows NSIS installer and eligible native macOS candidates, smoke-tests Windows install/run/uninstall and Mac bundled self-test, writes the SBOM (`autostation-sbom.cdx.json`) and release notes (`tools/release_notes.py`), attests build provenance, publishes to the rolling `installers-latest` release | `contents: write`, `id-token: write`, `attestations: write`; `LOGGING_TOKEN` makes it a connected build; `AUTOSTATION_REGISTRY_PUBKEY` pins the signing key |
 | `site.yml` | push to `main`, every 30 min, after `release`/`installers`, manual | Builds registry + site (signs the manifest when `REGISTRY_SIGNING_SEED` exists), ingests the live logs, checks links, deploys to Pages | Pages source = GitHub Actions |
 | `health.yml` | every 30 min, manual | Fetches the live logs, recomputes the fleet signals and keeps `ops-signal` issues in sync (see the operator guide below). Does nothing, and closes nothing, without live data | `LOGGING_TOKEN`; `issues: write` |
 | `canary.yml` | daily, after `installers`, manual | Downloads the published installer, verifies SHA-256 and attestation, installs it silently, runs the automation against its local demo page, uninstalls. Opens/refreshes one `ops-signal` issue on failure, closes it when green. Never writes to the live logs | `issues: write` |
@@ -163,7 +163,7 @@ installed machines is advisory: the credential ships inside the installer, so no
 ## Safety rules the pipelines follow (second hardening round)
 
 * **`production` environment.** Jobs that read secrets (`site` build, `health`, `installers` build) declare `environment: production`, which `tools/setup_live.py` restricts to the default branch; store the secrets there with `--env-secrets` and a branch or re-run from elsewhere cannot read them.
-* **Fresh-tip signing.** When `REGISTRY_SIGNING_SEED` exists, `site` refuses to sign or deploy unless its commit is still the tip of `main`, so re-running an old run can never re-sign an older manifest with a fresh timestamp. A follow-up (needs endpoint work in wrapper-core) is a monotonic sequence number inside the signed document.
+* **Fresh-tip signing.** When `REGISTRY_SIGNING_SEED` exists, `site` refuses to sign or deploy unless its commit is still the tip of `main`, so re-running an old run can never re-sign an older manifest with a fresh timestamp. Signed sequence numbers are checked against per-key replay floors; cache reads and writes use bounded cross-process synchronization.
 * **The registry always deploys.** The live-data steps of `site` are `continue-on-error`; if they fail, the site is rebuilt without live data, so an emergency pause or a rollback still reaches the endpoints.
 * **No all-clear from bad data.** `health` closes issues only when the report carries trustworthy `data_quality` (enough records, fresh, few rejects, no failed signal builder), only for signals the analytics can produce (never the canary), and only after **two** consecutive clean runs (label `signal-clearing`). A `wontfix` label stops reopening. At most 50 ops-signal issues are open at once; the overflow is one `[DIGEST]` issue. Signals for automations the manifest does not list never open issues.
 * **Release plumbing.** `release` checks out without credentials and hands the write token only to the steps that push; `ops-action` has `contents: read` at workflow level and its write scopes on the job only, and its summary output is allow-listed and fenced.
@@ -177,3 +177,33 @@ installed machines is advisory: the credential ships inside the installer, so no
 The existing `installer-dev.yml` workflow retains its Windows NSIS build and adds native `macos-latest` jobs for explicitly macOS-capable automations discovered under `components/automations`. `workflow_dispatch.automation` selects an existing automation name; leaving it blank retains the current Windows certification build and discovers all Mac-capable payloads. The Mac job skips with an explicit notice unless that payload declares macOS support. It prepares native Node plus lockfile-pinned Playwright, builds `<automation>-<version>-macos-<arch>.dmg`, checks bundled imports/payload integrity with `--self-test` without registering schedules, and uploads the candidate alongside existing Windows assets to `installers-latest` on main pushes. Old Mac assets and assets belonging to other automations are retained when a build is unsupported/skipped. Windows and Mac jobs use unique per-automation artifact names.
 
 Mac candidate sidecars always start `verified: false`; the build smoke is not a real installation or business-automation qualification. Production signing/notarization and per-automation native acceptance are required before reviewed `automations.<name>.installers.macos.<arch>` metadata enables the Mac option. The default certification automation is not silently declared Mac-compatible. See [the Mac builder guide](../components/automation-builder/macos/README.md). The Install tab keeps the existing theme and now offers OS choices on each automation, with existing Windows URLs retained.
+
+
+### Native framework updates in the existing registry release
+
+The existing `release.yml` also builds the execution-framework on the standard
+`macos-15` ARM64 runner. It uses the checked-in lockfile with `npm ci --ignore-scripts`,
+a fixed Node 20.18.1 distribution and its license, then validates the native Node
+identity and exact Playwright dependency through `tools/native_bundle.py`.
+`tools/native_framework_release.py` writes deterministic, executable-bit-preserving
+`execution-framework-<version>-macos-arm64.zip` packages and bounded JSON sidecars.
+No Intel variant is advertised by this workflow, and no browser binary is downloaded.
+
+The registry job downloads those build outputs and passes `--native-artifacts-dir`
+to `tools/build_registry.py`. Native ZIPs and sidecars join the **same** append-only
+`registry-artifacts` branch; each existing framework version record gains its
+`platform_artifacts.macos-arm64` URL and SHA256. The existing Windows ZIP/URL remains
+unchanged. Hash, path, archive identity, native platform and size checks fail closed;
+replacing native bytes for a released version requires bumping execution-framework
+VERSION and package.json together. An existing native platform record cannot be
+redirected to different bytes. New component versions still enter dev only.
+
+Pages regeneration reads native sidecars from the published artifacts checkout,
+preserves the platform records and copies their ZIPs without requiring a Mac build
+on the site runner. A sidecar is build transport metadata, not a signature or a claim
+of production qualification. Native release jobs must finish successfully before
+publication; installer signing and clean-machine qualification remain separate gates.
+
+The source jobs have not been dispatched by local development; verify their actual
+runner results after the owner pushes. Runtime ZIP integrity uses registry trust;
+publisher signing remains a separate installer distribution gate.

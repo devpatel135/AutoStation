@@ -8,7 +8,7 @@
     var session = null, current = 0, busy = false;
     var steps = ['goal_refinement', 'item_model', 'error_classes', 'llm_integration', 'schedule_output', 'contract'];
     function status(text, error) { if (!host.isConnected) return; el('status').textContent = text; el('status').setAttribute('role', error ? 'alert' : 'status'); }
-    function lock(on) { busy = on; ['start', 'add', 'next', 'retry', 'create', 'template-create', 'import', 'project-refresh', 'project-save', 'project-export'].forEach(function (key) { el(key).disabled = on; }); }
+    function lock(on) { busy = on; ['start', 'add', 'next', 'retry', 'create', 'template-create', 'import', 'project-refresh', 'project-save', 'project-export', 'connection-save', 'connection-delete', 'connection-enroll', 'settings-refresh', 'parameters-save', 'handoff-prepare'].forEach(function (key) { el(key).disabled = on; }); }
     function api(path, body, method) {
       return fetch(path, {method: method || (body === undefined ? 'GET' : 'POST'), credentials: 'same-origin',
         headers: {'Content-Type': 'application/json', 'X-AutoStation-Local': '1'}, body: body === undefined ? undefined : JSON.stringify(body)})
@@ -27,6 +27,8 @@
       el('project-source').value = data.files[select.value] || '';
       el('project-revision').textContent = 'Source digest: ' + data.digest + '. Saves reject concurrent changes; reload if another editor changed the project.';
       el('project-save').disabled = false; el('project-export').disabled = false;
+      el('handoff-branch').value = 'codex/' + data.name.slice(0, 65) + '-review';
+      refreshSettings(data.name);
     }
     function refreshProjects(selected) {
       return api('/api/local-projects').then(function (items) {
@@ -36,6 +38,39 @@
         if (selected) select.value = selected;
       }).catch(function (error) { status(error.message, true); });
     }
+    function requireSavedProject() {
+      if (!project) throw new Error('Load a project first');
+      if (project.files[el('project-file').value] !== el('project-source').value) throw new Error('Save source edits before changing settings or preparing handoff');
+    }
+    function refreshSettings(name) { return api('/api/local-projects/' + encodeURIComponent(name) + '/settings').then(function (data) {
+      if (!project || project.name !== name) return;
+      el('connections').replaceChildren();
+      data.connections.forEach(function (profile) { var option = document.createElement('option'); option.value = profile.alias; option.textContent = profile.alias + ' · ' + profile.kind + ' · ' + profile.status; el('connections').append(option); });
+      el('parameters').value = JSON.stringify(data.parameters, null, 2);
+      el('connection-usage').textContent = data.scope_notice + '\nCurrent profile: ' + data.runtime_profile;
+      ['connection-save','connection-delete','connection-enroll','settings-refresh','parameters-save','handoff-prepare'].forEach(function (id) { el(id).disabled = false; });
+    }).catch(function (error) { status(error.message, true); }); }
+    function reloadProject() { return api('/api/local-projects/' + encodeURIComponent(project.name)).then(showProject); }
+    el('settings-refresh').addEventListener('click', function () { operation(function () { requireSavedProject(); return reloadProject(); }); });
+    el('parameters-save').addEventListener('click', function () { operation(function () { requireSavedProject(); var value;
+      try { value = JSON.parse(el('parameters').value); } catch (_) { throw new Error('Parameters must be valid JSON'); }
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/parameters', {digest:project.digest,parameters:value}, 'PUT').then(reloadProject).then(function () { status('Non-secret defaults saved; the runtime helper applies defaults beneath schedule/run overrides.'); });
+    }); });
+    el('connection-save').addEventListener('click', function () { operation(function () { requireSavedProject(); var kind = el('connection-kind').value, alias = el('connection-alias').value, body = {kind:kind,digest:project.digest};
+      if (kind === 'raw') body.value = el('connection-value').value;
+      else { body.username = el('connection-user').value; body.password = el('connection-password').value; }
+      el('connection-value').value = ''; el('connection-password').value = ''; el('connection-user').value = '';
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/connections/' + encodeURIComponent(alias), body, 'PUT').then(reloadProject).then(function () { status('Current-profile native storage confirmed. Installed runtimes need their own enrollment; no target service was tested.'); });
+    }); });
+    el('connection-delete').addEventListener('click', function () { operation(function () { requireSavedProject(); if (!el('connections').value) throw new Error('Choose a connection');
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/connections/' + encodeURIComponent(el('connections').value), {digest:project.digest}, 'DELETE').then(reloadProject).then(function () { status('Current-profile native deletion confirmed; reference removed.'); });
+    }); });
+    el('connection-enroll').addEventListener('click', function () { operation(function () { requireSavedProject(); if (!el('connections').value) throw new Error('Choose a connection');
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/connections/' + encodeURIComponent(el('connections').value) + '/enrollment', {digest:project.digest}).then(function (data) { el('connection-usage').textContent = data.notice + '\n\nmacOS:\n' + data.macos_bash + '\n\nWindows:\n' + data.windows_powershell; });
+    }); });
+    el('handoff-prepare').addEventListener('click', function () { operation(function () { requireSavedProject();
+      return api('/api/local-projects/' + encodeURIComponent(project.name) + '/handoff', {repository:el('handoff-repository').value,checkout:el('handoff-checkout').value,branch:el('handoff-branch').value,digest:project.digest}).then(function (data) { el('handoff-output').textContent = data.notice + '\n\nBash:\n' + data.bash + '\n\nPowerShell:\n' + data.powershell; status('Manual commands prepared; nothing copied, committed, pushed or sent.'); });
+    }); });
     el('project-refresh').addEventListener('click', function () { operation(function () { project = null; el('project-source').value = ''; el('project-file').replaceChildren(); return refreshProjects(); }); });
     el('project').addEventListener('change', function () { operation(function () {
       if (!el('project').value) { project = null; return; }

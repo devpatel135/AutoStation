@@ -18,6 +18,12 @@ from .checks import validate_all
 from .ops import OpError
 
 
+def _cancel_run(args):
+    manifest = store.load_manifest(args.manifest)
+    result = ops.cancel_run(manifest, args.name, args.run_id, args.reason)
+    return _finish(args, manifest, result)
+
+
 def _actor() -> str | None:
     return os.environ.get("GITLAB_USER_LOGIN") or os.environ.get("USERNAME") or os.environ.get("USER")
 
@@ -253,6 +259,11 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--to", required=True, choices=["pilot", "broad"])
     pr.add_argument("--version")
     pr.set_defaults(fn=cmd_promote)
+
+    cancel = sub.add_parser("cancel-run", parents=[common], help="request exact-run cancellation through the reviewed manifest")
+    cancel.add_argument("name")
+    cancel.add_argument("--run-id", required=True)
+    cancel.set_defaults(fn=_cancel_run)
 
     rb = sub.add_parser("rollback", parents=[common], help="roll a ring (and all later rings) back to an older version")
     rb.add_argument("name")
