@@ -231,8 +231,10 @@ def check_site(site: Path) -> list[str]:
                 problems.append(f"install view missing the details for {name}")
                 continue
             url = (entry.get("installer") or {}).get("url", "")
-            if not url or url not in text:
-                problems.append(f"install view for {name} has no download link to {url or '(no installer url)'}")
+            # Paused/unreleased or Mac-only entries deliberately have no legacy
+            # Windows URL. Do not require an invented download for those entries.
+            if url and url not in text:
+                problems.append(f"install view for {name} has no download link to {url}")
             if "SHA-256" not in text:
                 problems.append(f"install view for {name} has no SHA-256 block")
             if "Get-FileHash" not in text:

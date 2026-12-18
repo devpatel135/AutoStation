@@ -25,6 +25,17 @@ without an LLM. Sessions, clarifications and design results persist locally.
 The companion accepts loopback requests only and writes projects beneath the
 current user's home directory; it is not a shared authenticated server.
 
+The same authoring section can import a bounded Python/Node source ZIP, edit
+registered existing files with optimistic content digests, and export a repeatable
+source ZIP. Projects stay beneath `~/autostation-projects`; no import executes code
+or installs dependencies. ZIPs need automation.yaml at their root; limits are 100
+UTF-8 text files, 250 KB/file, 750 KB expanded and 700 KB compressed, using ASCII
+paths. Traversal, symlinks/case collisions, known secret material and dependency
+install hooks are refused. Text assets are preserved; binary assets and arbitrary
+repository/dependency imports remain unsupported. Review contents before sharing,
+then use the normal GitHub source PR and release flow. See the Studio README for
+API and export boundaries.
+
 Generated projects include GitHub Actions for Windows/macOS validation plus the
 existing GitLab template. PR jobs have read-only repository permissions and no
 deployment secrets. Main jobs upload a package artifact without publishing it.
@@ -109,6 +120,11 @@ change the enforcing code. Use provider settings to invite/remove people; the
 static site is not an independent identity system.
 
 ## Windows and macOS distribution
+
+Signing setup can wait while development continues. See
+[development releases and current-user authentication](DEVELOPMENT_RELEASE.md)
+for the internal candidate path and its boundaries.
+
 
 Install automation dropdowns offer Windows and macOS with their platform icons.
 Actual choices come from reviewed per-automation installer metadata, including

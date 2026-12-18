@@ -6,7 +6,8 @@ separate release system is included.
 
 ## Local automated results
 
-Final frozen-source run of `python tools/test_all.py`:
+Suite sweep using `python tools/test_all.py`, followed by affected-suite reruns
+after integration fixes (`--only automation-logging tools automation-studio`):
 
 | Python suite | Passed | Skipped |
 |---|---:|---:|
@@ -15,14 +16,15 @@ Final frozen-source run of `python tools/test_all.py`:
 | automation-logging | 202 | 0 |
 | automation-registry | 219 | 1 |
 | automation-builder | 164 | 17 |
-| automation-studio | 112 | 0 |
+| automation-studio | 143 | 0 |
 | hello-world example | 5 | 0 |
 | invoice-router example | 7 | 0 |
 | notifier example | 5 | 0 |
-| tools, Pages and workflows | 445 | 2 |
-| **Total** | **1,982** | **30** |
+| tools, Pages and workflows | 469 | 3 |
+| **Total** | **2,037** | **31** |
 
-Both Node suites also passed. The local environment was macOS ARM64, Python
+Both Node suites also passed: execution-framework 284 passed; certification-site
+20 passed and 1 platform skip. The local environment was macOS ARM64, Python
 3.15.3 and Node 24.24.0. The configured GitHub CI matrix remains the compatibility
 gate for its Windows/Linux and Python 3.9/3.12 targets; local success does not
 assert that the changed workflows have already run on GitHub. The installed
@@ -81,3 +83,35 @@ cross-platform and starts paused in the source registry; it must be released and
 resumed through the existing reviewed workflow. These distinctions must remain
 visible in release notes and must not be replaced by a claim that every item in
 the original review is complete.
+
+## Repository-readiness follow-up
+
+No publisher identity is required for unsigned internal candidates. Both installer
+workflow paths now default to dev. Development guidance distinguishes OS-user and
+target-system authentication from repository identity and publisher signing.
+
+- Studio's additional cases exercise bounded source ZIP import, text editing,
+  stale-write rejection, deterministic export, path/secret/dependency-hook guards,
+  local API boundaries, UTF-8/CRLF preservation and actual Python/transactional/Node
+  scaffold registration.
+- Qualification evidence and harness tests cover candidate identity, edited bytes,
+  append-only records, native signature boundaries, opt-in mutation and failure
+  cleanup. Native PowerShell parser testing was skipped because PowerShell is not
+  installed here; its parser test runs when PowerShell is available.
+- Actual unsigned ARM64 DMG evidence initialization/check completed without a
+  signer identity. Output correctly remained `internal-candidate`, production
+  unqualified, with all acceptance observations unperformed.
+- Native Mac preflight completed against that artifact: checksum, standard-user
+  context, absent candidate application/runtime and absent launchd job. No install,
+  scheduler mutation, credential operation or payload execution was requested.
+- Source-manifest Pages build passed the checker with deliberately unreleased
+  automations and no fabricated installer links. Existing four tabs/theme remain.
+- End-to-end offline lifecycle and both Node suites passed. The Node HTTP fixtures
+  require local loopback access; restricted-sandbox failures were rerun with that
+  access. An environment-sensitive logging test now explicitly isolates inherited
+  Git header configuration rather than assuming a pristine developer shell.
+
+Raw native preflight and candidate records remain in private temporary local
+storage. They are not committed or represented as clean-machine qualification.
+All development remains local; GitHub Actions and deployment settings have not
+been changed remotely or executed by this follow-up.

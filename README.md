@@ -6,13 +6,14 @@ product path; GitLab remains supported. No additional shared control-plane servi
 
 The existing Fleet admin now prepares reviewed automation metadata/schedule changes and named event-chain pipelines.
 Optional registry operator policies scope provider identities to operations and targets. Local Studio keeps saved design
-sessions and deterministic Python/Node templates, with generated GitHub validation workflows. Install menus offer
+sessions, deterministic Python/Node templates and bounded local source import/edit/export, with generated GitHub validation workflows. Install menus offer
 Windows/macOS per-automation choices backed by release metadata; macOS downloads stay unavailable until a matching
 signed installer has actual qualification evidence. Existing Windows development downloads remain available.
 
 See [product usage](docs/GITHUB_PRODUCT.md) and [shipping status](docs/SHIPPING_STATUS.md) for the exact behavior,
 validation evidence and remaining native-installation checks. These changes do not by themselves qualify every automation
-or installer for production.
+or installer for production. Signing identities can be added later; start with the
+[unsigned development release guide](docs/DEVELOPMENT_RELEASE.md).
 
 > Design rationale: [`docs/assessment.html`](docs/assessment.html) (open in a browser). Contracts between components:
 > [`docs/SPEC.md`](docs/SPEC.md). Start building automations: [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).

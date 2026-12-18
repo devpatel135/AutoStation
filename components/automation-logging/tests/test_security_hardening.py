@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import ssl
 import urllib.error
@@ -130,7 +131,12 @@ def test_git_max_refs_defers_the_rest(tmp_path):
     assert ingest.ingest_git(str(bare), arch, max_refs=2)["archived"] == 1
 
 
-def test_git_token_travels_in_the_environment_not_argv():
+def test_git_token_travels_in_the_environment_not_argv(monkeypatch):
+    # The developer/CI host may inject Git config. Isolate this test of the
+    # ingest function's own header injection from those inherited settings.
+    for key in tuple(os.environ):
+        if key == "GIT_CONFIG_COUNT" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            monkeypatch.delenv(key)
     prefix, env = ingest._git_env("https://git.example/logs.git", "S3CR3T-TOKEN")
     assert prefix == [] and "S3CR3T-TOKEN" not in " ".join(prefix)
     assert env["GIT_CONFIG_COUNT"] == "1" and env["GIT_CONFIG_KEY_0"] == "http.extraHeader"

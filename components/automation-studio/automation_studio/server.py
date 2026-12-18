@@ -148,6 +148,9 @@ async def create_template_project(body: dict[str, Any]):
     if type(no_verify) is not bool:
         raise HTTPException(status_code=422, detail='no_verify must be a boolean')
     result = await asyncio.to_thread(scaffold_from_contract, project, base, no_verify=no_verify)
+    if result.success and result.out_path.is_dir():
+        from .local_projects import register
+        register(result.out_path)
     return {'success': result.success, 'out_path': str(result.out_path), 'output': result.output, 'error': result.error}
 
 
@@ -210,6 +213,9 @@ async def scaffold_session(session_id: str, body: dict[str, Any]) -> dict[str, A
         scaffold_from_contract, project_yaml, out_base, no_verify=no_verify,
         automation_yaml_additions=contract.get("automation_yaml_additions")
     )
+    if result.success and result.out_path.is_dir():
+        from .local_projects import register
+        register(result.out_path)
     return {
         "success": result.success,
         "out_path": str(result.out_path),
@@ -274,6 +280,10 @@ async def run_step_ws(websocket: WebSocket, session_id: str, step_name: str) -> 
             await websocket.close()
         except Exception:
             pass
+
+
+from . import local_projects
+local_projects.routes(app)
 
 
 # ── Static files (UI) ─────────────────────────────────────────────────────────

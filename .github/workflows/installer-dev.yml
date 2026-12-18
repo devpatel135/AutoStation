@@ -30,8 +30,8 @@ on:
         description: Optional existing automation name (blank retains Windows default and discovers Mac-capable automations)
         default: ""
       ring:
-        description: Default ring baked into the installer
-        default: broad
+        description: Default ring baked into the installer (development candidates default to dev)
+        default: dev
 
 permissions:
   contents: read
@@ -111,7 +111,7 @@ jobs:
       - name: Package wrapper-core, execution-framework and the payload; write the build config
         shell: bash
         run: |
-          RING="${INPUT_RING:-broad}"
+          RING="${INPUT_RING:-dev}"
           case "$RING" in dev|pilot|broad) ;; *) echo "::error::invalid ring"; exit 1 ;; esac
           if [ "$LOG_TOKEN_SET" = "true" ]; then LOG="$LOG_REPO"; echo "connected build: logs go to $LOG_REPO"; else LOG="local"; echo "::notice::LOGGING_TOKEN secret not set: building a STANDALONE installer (logs stay on the machine)"; fi
           mkdir -p build/stage/wrapper-core build/pkg vendor

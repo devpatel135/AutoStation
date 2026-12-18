@@ -11,14 +11,24 @@ that a published binary, enterprise integration or target automation was qualifi
 Final suite counts belong in the change's validation report; this document describes
 what those tests establish and what remains for owners to prove.
 
+## Current delivery scope
+
+The current request is repository readiness for unsigned internal development;
+publisher signing identities are deferred. See [development releases](DEVELOPMENT_RELEASE.md)
+for dev builds and current-user authentication, and [qualification](QUALIFICATION.md)
+for optional evidence recording and later production gates. Native exercise scripts
+are in `tools/qualification/`; they default to preflight and preserve unperformed
+checks. These additions do not turn the outstanding real-world acceptance items
+below into completed results. The user will push the local branch manually.
+
 ## Capability and completion matrix
 
 | Original requirement | Existing implementation retained / work added | Evidence and remaining work |
 |---|---|---|
 | Keep existing runtime and activity library | Existing run lifecycle, retries, item logging, SDK, browser recorder, diagnostics, queues and approvals remain | Existing Python/Node suites and offline lifecycle tests remain regression gates. Real target-system behavior still needs pilot evidence. |
-| Standalone team use | Existing Pages interface and GitOps delivery remain authoritative; optional local Studio companion handles source generation | This remains an engineering-operated Git-native product. Guided team infrastructure provisioning and entirely in-product source editing/release management are incomplete. |
+| Standalone team use | Existing Pages interface and GitOps delivery remain authoritative; optional local Studio companion handles source generation | This remains an engineering-operated Git-native product. Bounded local source import/edit/export now exists in the same authoring panel; guided infrastructure provisioning and entirely in-product release management remain incomplete. |
 | Users and adjustable permissions | GitHub/GitLab accounts and repository teams; protected PR/MR approval; optional operator_access role/action/target policy | CI tests exercise denial, mutation ordering and pipeline-reference scopes. Provider configuration must be applied and reviewed by repository owners. This is not independent application identity, SSO provisioning or hard tenant isolation. |
-| Create and import automations | Existing scaffolders/recorder retained; Node template added; version/timeout preserved; local contract settings transferred | Template, real Node starter and generated-project lifecycle tests. Generic archive/dependency import and a universal visual designer are not implemented. |
+| Create and import automations | Existing scaffolders/recorder retained; Node template added; version/timeout preserved; local contract settings transferred | Template/lifecycle and safe local ZIP import/edit/export tests preserve text assets and reject unsafe archives/stale writes. Generic dependency/binary imports and a universal visual designer remain unimplemented. |
 | Persist authoring | Local Studio sessions, context snapshots, clarifications and results stored in SQLite | Restart/delete tests; same-origin/loopback boundary tests. Shared simultaneous editing, server-side project libraries and team draft synchronization remain outside this static architecture. |
 | Existing UI management | Current Fleet/Admin panel gains reviewed create/edit requests and pipeline management; no new theme | Generated site, escaping, workflow parity and provider integration tests. GitHub/GitLab remain the place to authenticate, inspect and approve changes. |
 | Schedules and metadata | Reviewed allowlisted automation edits, validation, real timezone checks; existing endpoint scheduler retained with native platform integration | Invalid edit tests preserve the original manifest. Sleep, DST/session availability and managed-device behavior need native qualification. |
@@ -41,7 +51,7 @@ what those tests establish and what remains for owners to prove.
 |---|---|---|
 | 1. Clean install and workspace setup on both OSes | Build/menu implementation and automation metadata checks; no new shared workspace service | Owner publishes actual signed/native-qualified per-automation installers; independent users install on clean supported OS/CPU combinations and connect to the existing registry. |
 | 2. Role and permission denial through direct operations | Provider-scoped operator policies and direct CI operation tests implemented | Apply branch/Pages/team settings in the real provider and test approved/denied users, including revoked identities and pipeline reference targets. |
-| 3. Create API/file and browser automation; import existing code | Existing examples, recorder and local templates available; generated GitHub CI added | Independent team records/configures real target workflow, moves/imports source through existing repo PRs and proves behavior. Broad drag-and-drop/import management remains open. |
+| 3. Create API/file and browser automation; import existing code | Existing examples, recorder and local templates available; generated GitHub CI added | Bounded Python/Node source ZIP import, registered-file editing and deterministic export are implemented/tested locally. Independent team still records/configures a real target and submits reviewed source PRs; arbitrary dependency/binary import remains unsupported. |
 | 4. Persist parameters/connections across restart without leakage | Local design persistence and native credential paths; bounded metadata and rendering checks | Real native-vault tests, connector setup and data-classification review. Team connection-management UI and centrally managed secrets remain open. |
 | 5. Dev/pilot/broad release and enforcement | Existing release controls plus dev-only main delivery regression coverage | Configure real provider approvals and demonstrate staged deployment/rollback on pilot machines. Legacy unsigned development installer publication is not production approval. |
 | 6. Pipeline dependency, condition/failure and human approval | Existing event/outcome chaining plus named lineage; existing local approvals retained | Prove supported event-chain behavior on live endpoints. Durable pipeline conditions/output mapping and centralized identity-backed approvals are not implemented by this Git-native change. |

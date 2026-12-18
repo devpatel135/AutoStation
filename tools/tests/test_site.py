@@ -665,3 +665,12 @@ def test_fleet_pulls_in_no_external_fonts_and_no_second_theme_handler(demo_site)
     js = (site / "assets" / "views.js").read_text(encoding="utf-8")
     assert js.count("getElementById('theme-toggle')") == 0                                   # one theme handler (the shell's), not two that cancel out
     assert "fonts.googleapis" not in js
+
+
+def test_source_manifest_site_accepts_unreleased_automation_without_fake_download(tmp_path):
+    out = tmp_path / 'source-site'
+    build_site.build(out, ROOT, manifest=ROOT / 'components/automation-registry/manifest.yaml')
+    catalog = json.loads((out / 'install/catalog.json').read_text())
+    assert catalog['automations']['automation-health-check']['installer']['url'] is None
+    assert not re.search(r'href="[^"]*automation-health-check-setup[.]exe"', view(out, 'install'))
+    assert check_site.check_site(out) == []

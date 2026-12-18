@@ -207,3 +207,15 @@ def test_unreleased_or_mac_only_automation_has_no_invented_windows_link():
         menu = automation_install_menu('automation-new', entry, cfg)
         assert 'automation-new-setup.exe' not in menu
         assert 'awaiting native qualification' in menu
+
+
+def test_development_installer_defaults_to_dev_on_both_native_builds():
+    from wrapper_core import miniyaml
+    path = ROOT / '.github/workflows/installer-dev.yml'
+    workflow = miniyaml.load(path)
+    assert workflow['on']['workflow_dispatch']['inputs']['ring']['default'] == 'dev'
+    windows_steps = workflow['jobs']['build']['steps']
+    packaging = next(step['run'] for step in windows_steps if step.get('name', '').startswith('Package wrapper-core'))
+    assert 'RING="${INPUT_RING:-dev}"' in packaging
+    mac_steps = workflow['jobs']['macos']['steps']
+    assert any("get('INPUT_RING') or 'dev'" in step.get('run', '') for step in mac_steps)
