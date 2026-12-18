@@ -1,0 +1,60 @@
+name: automation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: $${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONPATH: $${{ github.workspace }}/platform/components/wrapper-core
+      WRAPPER_CORE_DIR: $${{ github.workspace }}/platform/components/wrapper-core
+      AUTOMAGIX_FRAMEWORK_DIR: $${{ github.workspace }}/platform/components/execution-framework
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: payload
+          persist-credentials: false
+      - name: Check out the reviewed platform tools separately from the payload
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: $${{ vars.AUTOSTATION_PLATFORM_REPOSITORY || 'devpatel135/AutoStation' }}
+          ref: $${{ vars.AUTOSTATION_PLATFORM_REF || 'main' }}
+          path: platform
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pytest pydantic jinja2 tzdata
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 20
+      - name: Install the reviewed browser framework dependencies
+        working-directory: platform/components/execution-framework
+        run: npm ci --omit=dev --ignore-scripts
+      - name: Verify the Node payload
+        working-directory: payload
+        run: node --test test/*.test.js
+      - name: Package reviewed source without publishing to a registry or release
+        if: $${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'Windows' }}
+        run: |
+          VERSION=$(python -c "from wrapper_core import miniyaml; print(miniyaml.load('payload/automation.yaml')['version'])")
+          python platform/components/automation-builder/scripts/package.py automation $name payload --version "$$VERSION" --out artifact
+      - name: Retain the package for the existing reviewed release process
+        if: $${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.os == 'Windows' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: $name-package
+          path: artifact/automations/*.zip
+          if-no-files-found: error
+          retention-days: 14

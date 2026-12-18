@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import zipfile
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -20,7 +21,7 @@ _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _TZ = re.compile(r"^(UTC|GMT|[A-Za-z_]+(/[A-Za-z0-9_+-]+){1,2})$")
 _KNOWN_AUTOMATION_KEYS = {"description", "owner", "owner_team", "systems", "data_classification", "status",
                           "paused_reason", "llm_allowed_classification", "rings", "versions", "schedule",
-                          "error_handling", "notify_on_complete", "triggers", "catalog"}
+                          "error_handling", "notify_on_complete", "triggers", "catalog", "platforms", "installers"}
 _TRIGGER_STATUSES = ("success", "failed", "partial", "any")
 
 
@@ -85,6 +86,18 @@ def validate_all(m: dict, *, allow_placeholders: bool = False, artifacts_dir: Pa
         rep.errors.append(f"structure problem prevented semantic validation: {type(exc).__name__}: {exc}")
         return rep
     _extra(m, rep, allow_placeholders)
+    from . import policy, ops
+    rep.errors.extend(policy.validate(m, ops.ACTION_PARAMS))
+    from .ops import validate_pipeline, OpError
+    pipelines = m.get("pipelines") or {}
+    if not isinstance(pipelines, dict):
+        rep.errors.append("pipelines must be a mapping")
+    else:
+        for name, definition in pipelines.items():
+            try:
+                validate_pipeline(m, name, definition)
+            except (OpError, TypeError, ValueError, KeyError) as exc:
+                rep.errors.append(f"pipeline {name}: {exc}")
     if artifacts_dir is not None:
         _check_artifacts(m, Path(artifacts_dir), rep)
     if strict:
@@ -111,6 +124,7 @@ def _extra(m: dict, rep: Report, allow_placeholders: bool) -> None:
                 if is_placeholder((rec or {}).get("sha256")) and not allow_placeholders:
                     rep.errors.append(f"{label} {v}: placeholder sha256 (all zeros) - publish a real artifact "
                                       "(use --allow-placeholders only for the starter/demo manifest)")
+                _platform_metadata(rec or {}, f"{label} {v}", rep, allow_placeholders)
                 for key in ((rec or {}).get("requires") or {}):
                     if key not in ("wrapper_core", "execution_framework"):
                         rep.errors.append(f"{label} {v}: unknown requires key {key!r}")
@@ -153,7 +167,94 @@ def _extra(m: dict, rep: Report, allow_placeholders: bool) -> None:
                 rep.errors.append(f"{label}: has triggers but no poll slot - triggered runs would never start")
             elif slot and slot not in poll_slots:
                 rep.errors.append(f"{label}: trigger slot {slot!r} is not a poll slot ({sorted(poll_slots)})")
+        _installer_metadata(entry, label, rep)
         _catalog(label, entry, rep)
+
+
+_PLATFORM_KEYS = {"windows-x64", "macos-arm64", "macos-x64"}
+
+
+def _platform_location(url):
+    if not isinstance(url, str) or not url or any(ord(c) < 33 or c == "\\" for c in url):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme or parsed.netloc:
+            return (parsed.scheme == "https" and bool(parsed.hostname) and parsed.username is None
+                    and parsed.password is None and not parsed.fragment and parsed.port in (None, 443)
+                    and not any(part in (".", "..") for part in urllib.parse.unquote(parsed.path).split("/")))
+        return (not parsed.query and not parsed.fragment and not url.startswith("/")
+                and bool(re.fullmatch(r"[A-Za-z0-9_./-]+", url))
+                and all(part not in ("", ".", "..") for part in url.split("/")))
+    except ValueError:
+        return False
+
+
+def _platform_metadata(record, label, rep, allow_placeholders):
+    if "platform_artifacts" not in record:
+        return
+    variants = record["platform_artifacts"]
+    if not isinstance(variants, dict) or not variants:
+        rep.errors.append(f"{label}: platform_artifacts must be a nonempty mapping")
+        return
+    for platform, artifact in variants.items():
+        prefix = f"{label} platform {platform}"
+        if platform not in _PLATFORM_KEYS:
+            rep.errors.append(f"{prefix}: unsupported OS/architecture")
+        if not isinstance(artifact, dict) or set(artifact) != {"url", "sha256"}:
+            rep.errors.append(f"{prefix}: artifact must contain exactly url and sha256")
+            continue
+        if not _platform_location(artifact["url"]):
+            rep.errors.append(f"{prefix}: artifact URL must be safe registry-relative path or HTTPS without credentials")
+        checksum = artifact["sha256"]
+        if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", checksum):
+            rep.errors.append(f"{prefix}: invalid sha256")
+        elif is_placeholder(checksum) and not allow_placeholders:
+            rep.errors.append(f"{prefix}: placeholder sha256")
+
+
+
+def _installer_metadata(entry, label, rep):
+    if 'installers' not in entry:
+        return
+    installers = entry['installers']
+    if not isinstance(installers, dict) or not installers or set(installers) - {'windows', 'macos'}:
+        rep.errors.append(f'{label}: installers need windows/macos mappings')
+        return
+    fields = {'version', 'url', 'sha256', 'signed', 'verified'}
+    for system, architectures in installers.items():
+        supported = {'x64'} if system == 'windows' else {'arm64', 'x64'}
+        if not isinstance(architectures, dict) or not architectures or set(architectures) - supported:
+            rep.errors.append(f'{label}: unsupported installer architecture for {system}')
+            continue
+        for arch, record in architectures.items():
+            prefix = f'{label} installer {system}-{arch}'
+            if not isinstance(record, dict) or not fields <= set(record) or set(record) - fields - {'qualification_evidence', 'size'}:
+                rep.errors.append(f'{prefix}: invalid installer metadata fields')
+                continue
+            version = record['version']
+            if not isinstance(version, str) or version not in (entry.get('versions') or {}):
+                rep.errors.append(f'{prefix}: version is not a published automation version')
+            url = record['url']
+            if not _platform_location(url) or urllib.parse.urlsplit(url).scheme != 'https':
+                rep.errors.append(f'{prefix}: download must be credential-free HTTPS')
+            else:
+                suffixes = ('.exe',) if system == 'windows' else ('.dmg', '.pkg')
+                if not urllib.parse.urlsplit(url).path.lower().endswith(suffixes):
+                    rep.errors.append(f'{prefix}: download extension does not match operating system')
+            checksum = record['sha256']
+            if not isinstance(checksum, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', checksum) or is_placeholder(checksum):
+                rep.errors.append(f'{prefix}: non-placeholder sha256 required')
+            if type(record['signed']) is not bool or type(record['verified']) is not bool:
+                rep.errors.append(f'{prefix}: signed and verified must be real booleans')
+            evidence = record.get('qualification_evidence')
+            if record['verified'] is True and not evidence:
+                rep.errors.append(f'{prefix}: verified installer requires qualification evidence')
+            if evidence is not None and (not _platform_location(evidence) or urllib.parse.urlsplit(evidence).scheme != 'https'):
+                rep.errors.append(f'{prefix}: qualification evidence must be a safe HTTPS URL')
+            if 'size' in record and (type(record['size']) is not int or record['size'] <= 0):
+                rep.errors.append(f'{prefix}: size must be a positive integer')
+
 
 
 def _catalog(label: str, entry: dict, rep: Report) -> None:
@@ -180,6 +281,33 @@ def _check_artifacts(m: dict, root: Path, rep: Report) -> None:
     for kind, group in (("component", m.get("components") or {}), ("automation", m.get("automations") or {})):
         for name, entry in group.items():
             for v, rec in ((entry or {}).get("versions") or {}).items():
+                variants = rec.get("platform_artifacts") or {}
+                for platform, artifact in (variants.items() if isinstance(variants, dict) else []):
+                    if not isinstance(artifact, dict) or not _platform_location(artifact.get("url")):
+                        continue
+                    location = artifact["url"]
+                    if urllib.parse.urlsplit(location).scheme:
+                        continue  # remote content is verified by endpoint self-heal, never fetched by validation
+                    path = root / location
+                    label = f"{kind} {name} {v} platform {platform}"
+                    if root.resolve() not in path.resolve().parents:
+                        rep.errors.append(f"{label}: artifact escapes registry root")
+                        continue
+                    if not path.is_file():
+                        rep.errors.append(f"{label}: artifact {location} not found under {root}")
+                        continue
+                    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+                    if actual != str(artifact.get("sha256", "")).lower():
+                        rep.errors.append(f"{label}: sha256 mismatch for {location}")
+                        continue
+                    if kind == "automation":
+                        try:
+                            with zipfile.ZipFile(path) as z:
+                                desc = miniyaml.loads(z.read("automation.yaml").decode("utf-8"))
+                            if desc.get("name") != name or str(desc.get("version")) != v:
+                                rep.errors.append(f"{label}: package identity mismatch")
+                        except (KeyError, zipfile.BadZipFile, miniyaml.YamlError, UnicodeError, AttributeError) as exc:
+                            rep.errors.append(f"{label}: invalid automation package ({exc})")
                 url = str((rec or {}).get("url", ""))
                 if re.match(r"^https?://", url):
                     continue

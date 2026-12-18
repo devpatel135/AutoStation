@@ -401,3 +401,41 @@ def test_payload_default_schedule_registers_tasks_without_a_manifest(monkeypatch
     assert rec["status"] == "success" and rec["params"] == {"mode": "bundled"}
     lifecycle.uninstall_automation("auto-b", scheduler=sched)
     assert not (p.root / "bundled" / "auto-b.zip").exists()
+
+
+def test_named_pipeline_provenance_and_slot_ring_filter(registry):
+    setup_reg(registry, schedule={'timezone':'UTC','slots':[{'id':'poll','type':'poll','every_minutes':5}]})
+    import hashlib
+    definition={'model':'event-chain','enabled':True,'steps':[{'automation':'auto-a','slot':'poll','ring':'pilot'},
+                  {'automation':'auto-b','slot':'poll','ring':'pilot'}]}
+    registry.manifest['pipelines']={'daily':definition}
+    registry.save()
+    digest=hashlib.sha256(json.dumps(definition,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    provenance={'pipeline':'daily','pipeline_run':'a'*32,'pipeline_step':0,'pipeline_digest':digest}
+    (registry.root/'triggers.json').write_text(json.dumps({'triggers':[
+        {'id':'wrong-ring','automation':'auto-a','slot':'poll','ring':'broad','params':{}},
+        {'id':'wrong-slot','automation':'auto-a','slot':'other','ring':'pilot','params':{}},
+        {'id':'correct','automation':'auto-a','slot':'poll','ring':'pilot','params':{},**provenance}]}))
+    out=run('auto-a','poll')
+    assert out.record['trigger_id']=='correct'
+    assert all(out.record[k]==v for k,v in provenance.items())
+    assert any(e['event']=='pipeline_step' and e['data']==provenance for e in out.record['events'])
+    assert run('auto-a','poll').record is None
+
+
+def test_pipeline_endpoint_ignores_disabled_or_edited_definition(registry):
+    import hashlib
+    from wrapper_core import selfheal
+    setup_reg(registry, schedule={'timezone':'UTC','slots':[{'id':'poll','type':'poll','every_minutes':5}]})
+    definition={'model':'event-chain','enabled':True,'steps':[{'automation':'auto-a','slot':'poll','ring':'pilot'},
+                  {'automation':'auto-b','slot':'poll','ring':'pilot'}]}
+    trigger={'id':'pipeline-first','automation':'auto-a','slot':'poll','ring':'pilot','pipeline':'daily',
+             'pipeline_run':'a'*32,'pipeline_step':0,'pipeline_digest':hashlib.sha256(json.dumps(definition,sort_keys=True,separators=(',',':')).encode()).hexdigest()}
+    (registry.root/'triggers.json').write_text(json.dumps({'triggers':[trigger]}))
+    manifest={'pipelines':{'daily':definition}}
+    assert selfheal.pending_triggers(Paths(),str(registry.root),None,'auto-a',manifest)==[trigger]
+    definition['enabled']=False
+    assert selfheal.pending_triggers(Paths(),str(registry.root),None,'auto-a',manifest)==[]
+    definition['enabled']=True
+    definition['description']='edited'
+    assert selfheal.pending_triggers(Paths(),str(registry.root),None,'auto-a',manifest)==[]

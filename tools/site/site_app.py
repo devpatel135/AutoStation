@@ -510,6 +510,7 @@ def assemble(out: Path, cfg: SiteConfig, manifest: dict | None = None, docs_info
     for key, code in hooks:
         parts.append(f"AS.hook({json.dumps(key)}, function () {{\n{code}\n}});")
     static = (Path(__file__).parent / "views_static.js").read_text(encoding="utf-8")
+    static += "\n" + (Path(__file__).parent / "site_authoring.js").read_text(encoding="utf-8")
     write(out, "assets/views.js", "\n".join(parts) + "\n" + static)
     write(out, "assets/redirect.js", REDIRECT_JS)
     write(out, "assets/app.js", (Path(__file__).parent / "app.js").read_text(encoding="utf-8"))

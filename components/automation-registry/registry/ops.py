@@ -7,6 +7,9 @@ precompute exact diffs. Governance note: every one of these is meant to land thr
 from __future__ import annotations
 
 import copy
+import math
+import hashlib
+import json
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -313,12 +316,156 @@ def preview(m: dict, fn, *args, **kwargs) -> tuple[OpResult, str, str]:
     return res, dump_manifest(m), dump_manifest(work)
 
 
+# ---- reviewed authoring operations ---------------------------------------------------------------
+_EDIT_FIELDS = {"description", "owner", "owner_team", "catalog", "systems", "data_classification", "schedule", "platforms"}
+_PIPELINE_FIELDS = {"model", "enabled", "description", "owner", "steps"}
+
+
+def _refuse(condition, message):
+    if not condition:
+        raise OpError(message)
+
+
+def _platforms(value):
+    _refuse(isinstance(value, list) and bool(value) and all(isinstance(v, str) and v in ("windows", "macos") for v in value),
+            "platforms must contain windows and/or macos")
+    return sorted(set(value))
+
+
+def _validate_work(work):
+    from .checks import validate_all
+    try:
+        report = validate_all(work)
+    except (TypeError, ValueError, KeyError, AttributeError) as exc:
+        raise OpError("invalid authoring fields: " + str(exc)) from None
+    if report.errors:
+        raise OpError("resulting manifest would be invalid: " + "; ".join(report.errors))
+
+
+def create_automation(m, target, params, reason):
+    clean_reason(reason, required=True)
+    _refuse(isinstance(params.get("owner"), str), "owner must be an email address")
+    _refuse(isinstance(params.get("description"), str) and 1 <= len(params["description"]) <= 2000, "description must have 1–2000 characters")
+    _refuse(isinstance(params.get("owner_team", ""), str), "owner_team must be text")
+    work = copy.deepcopy(m)
+    result = new_automation(work, target, owner=params["owner"], description=params["description"],
+        owner_team=params.get("owner_team", ""), data_classification=params.get("classification", "internal"))
+    work["automations"][target]["platforms"] = _platforms(params.get("platforms", ["windows"]))
+    _validate_work(work)
+    m.clear(); m.update(work)
+    return result
+
+
+def edit_automation(m, target, params, reason):
+    reason = clean_reason(reason, required=True)
+    _refuse(bool(params), "edit-automation needs at least one field")
+    if "schedule" in params:
+        from wrapper_core import manifest as runtime_manifest
+        schedule = params["schedule"]
+        _refuse(isinstance(schedule, dict), "schedule must be an object")
+        zone = schedule.get("timezone")
+        _refuse(isinstance(zone, str) and bool(zone), "schedule requires an explicit timezone")
+        try:
+            runtime_manifest._tz(zone, strict=True)
+        except ValueError as exc:
+            raise OpError(str(exc)) from None
+    work = copy.deepcopy(m)
+    entry = _need_automation(work, target)
+    for key, value in params.items():
+        if key == "platforms":
+            value = _platforms(value)
+        entry[key] = copy.deepcopy(value)
+    if "data_classification" in params:
+        entry.setdefault("catalog", {})["data_classification"] = params["data_classification"]
+    _validate_work(work)
+    m.clear(); m.update(work)
+    return OpResult("edit-automation", target, ["updated " + ", ".join(sorted(params))],
+                    f"registry: edit automation {target}", reason)
+
+
+def validate_pipeline(m, target, definition):
+    _refuse(isinstance(target, str) and NAME_RE.fullmatch(target), "invalid pipeline name")
+    _refuse(isinstance(definition, dict) and not (set(definition) - _PIPELINE_FIELDS), "unknown pipeline fields")
+    _refuse(definition.get("model", "event-chain") == "event-chain", "only event-chain pipelines are supported")
+    _refuse(type(definition.get("enabled", False)) is bool, "pipeline enabled must be a boolean")
+    _refuse(isinstance(definition.get("description"), str) and 1 <= len(definition["description"]) <= 500, "pipeline description must have 1–500 characters")
+    _refuse(isinstance(definition.get("owner"), str) and EMAIL_RE.fullmatch(definition["owner"]), "pipeline owner must be an email address")
+    steps = definition.get("steps")
+    _refuse(isinstance(steps, list) and 2 <= len(steps) <= 4, "event-chain pipelines need 2–4 steps")
+    normalized, names, rings = [], set(), set()
+    for step in steps:
+        _refuse(isinstance(step, dict) and not (set(step) - {"automation", "ring", "slot", "params", "on_status"}), "unknown pipeline step fields")
+        name = step.get("automation")
+        _refuse(isinstance(name, str) and NAME_RE.fullmatch(name), "invalid automation reference")
+        _refuse(name not in names, "pipeline loops/repeated automations are not supported")
+        names.add(name)
+        entry = _need_automation(m, name)
+        ring = step.get("ring", "dev")
+        _refuse(isinstance(ring, str) and ring in RINGS, "invalid pipeline ring")
+        _refuse((entry.get("rings") or {}).get(ring) in (entry.get("versions") or {}), "pipeline automation is not released in its ring")
+        rings.add(ring)
+        slot = step.get("slot")
+        polls = {s.get("id") for s in ((entry.get("schedule") or {}).get("slots") or []) if isinstance(s, dict) and s.get("type") == "poll"}
+        _refuse(isinstance(slot, str) and slot in polls, "every pipeline step needs an existing poll slot")
+        status = step.get("on_status", "success")
+        _refuse(isinstance(status, str) and status in ("success", "failed", "partial", "any"), "invalid pipeline on_status")
+        params = step.get("params", {})
+        _refuse(isinstance(params, dict) and len(params) <= 20, "pipeline params must have at most 20 scalar entries")
+        _refuse(all(isinstance(k, str) and len(k) <= 64 and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", k) and
+                    (v is None or type(v) in (str, int, float, bool)) and (not isinstance(v, float) or math.isfinite(v)) and
+                    len(str(v)) <= 200 for k, v in params.items()), "pipeline params must have safe names and bounded finite scalar values")
+        normalized.append({"automation": name, "ring": ring, "slot": slot, "params": copy.deepcopy(params), "on_status": status})
+    _refuse(len(rings) == 1, "pipeline steps must use the same ring")
+    return {"model": "event-chain", "enabled": definition.get("enabled", False), "description": definition["description"],
+            "owner": definition["owner"], "steps": normalized}
+
+
+def save_pipeline(m, target, params, reason):
+    reason = clean_reason(reason, required=True)
+    normalized = validate_pipeline(m, target, params)
+    work = copy.deepcopy(m)
+    work.setdefault("pipelines", {})[target] = normalized
+    _validate_work(work)
+    m.clear(); m.update(work)
+    return OpResult("upsert-pipeline", target, ["saved reviewed event-chain definition (polling, maximum four unique automations)"],
+                    f"registry: save pipeline {target}", reason)
+
+
+def delete_pipeline(m, target, reason):
+    reason = clean_reason(reason, required=True)
+    _refuse(target in (m.get("pipelines") or {}), "pipeline not found")
+    del m["pipelines"][target]
+    return OpResult("delete-pipeline", target, ["removed pipeline definition; queued lineage will no longer advance"],
+                    f"registry: delete pipeline {target}", reason)
+
+
+def run_pipeline(m, target, reason, params, doc, actor):
+    reason = clean_reason(reason, required=True)
+    definition = validate_pipeline(m, target, (m.get("pipelines") or {}).get(target))
+    _refuse(definition["enabled"], "pipeline is disabled; enable it through a reviewed registry change")
+    _refuse(not params, "pipeline-run does not accept parameter overrides; edit the reviewed definition")
+    first = definition["steps"][0]
+    _refuse(not (m.get("fleet") or {}).get("paused"), "fleet is paused")
+    result = add_trigger(doc, m, first["automation"], first["slot"], first["params"],
+                         source="pipeline-operator", requested_by=actor)
+    result.extra["trigger"].update({"pipeline": target, "pipeline_run": uuid.uuid4().hex, "pipeline_step": 0,
+                                    "ring": first["ring"], "depth": 0,
+                                    "pipeline_digest": hashlib.sha256(json.dumps(m["pipelines"][target], sort_keys=True, separators=(",", ":")).encode()).hexdigest()})
+    result.action, result.target = "pipeline-run", target
+    result.mr_title = f"registry: run pipeline {target}"
+    result.detail = reason
+    return result
+
+
 # ---- dispatcher shared by the CLI `ops-action` command, the CI job and the admin panel precompute -------------
 ACTION_PARAMS = {
     "pause": set(), "resume": set(), "fleet-pause": set(), "fleet-resume": set(), "decommission": set(),
+    "new-automation": {"owner", "description", "owner_team", "classification", "platforms"},
+    "edit-automation": _EDIT_FIELDS,
+    "upsert-pipeline": _PIPELINE_FIELDS, "delete-pipeline": set(), "pipeline-run": set(),
     "promote": {"to", "version"}, "rollback": {"ring", "to"}, "trigger-add": {"slot", "params"},
 }
-MANIFEST_ACTIONS = {"pause", "resume", "fleet-pause", "fleet-resume", "decommission", "promote", "rollback"}
+MANIFEST_ACTIONS = {"new-automation", "edit-automation", "upsert-pipeline", "delete-pipeline", "pause", "resume", "fleet-pause", "fleet-resume", "decommission", "promote", "rollback"}
 
 
 def apply_action(m: dict, action: str, target: str, reason: str = "", params: dict | None = None,
@@ -333,6 +480,18 @@ def apply_action(m: dict, action: str, target: str, reason: str = "", params: di
         return (fleet_pause if action == "fleet-pause" else fleet_resume)(m, reason)
     if not NAME_RE.match(target or ""):
         raise OpError(f"invalid target {target!r}")
+    if action == "new-automation":
+        return create_automation(m, target, params, reason)
+    if action == "edit-automation":
+        return edit_automation(m, target, params, reason)
+    if action == "upsert-pipeline":
+        return save_pipeline(m, target, params, reason)
+    if action == "delete-pipeline":
+        return delete_pipeline(m, target, reason)
+    if action == "pipeline-run":
+        if triggers_doc is None:
+            raise OpError("pipeline-run requires the protected trigger document")
+        return run_pipeline(m, target, reason, params, triggers_doc, actor)
     if action == "pause":
         return pause(m, target, reason)
     if action == "resume":

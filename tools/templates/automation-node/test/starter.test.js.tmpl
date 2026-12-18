@@ -1,0 +1,15 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+test('starter reports an empty result without external business actions', async () => {
+  assert.ok(process.env.AUTOMAGIX_FRAMEWORK_DIR, 'Set AUTOMAGIX_FRAMEWORK_DIR to the reviewed execution-framework');
+  const fw = require(process.env.AUTOMAGIX_FRAMEWORK_DIR);
+  const previous = fw.wrapper.setResult;
+  let result;
+  fw.wrapper.setResult = value => { result = value; };
+  try {
+    const { processItems } = require('../main');
+    await processItems();
+    assert.deepEqual(result, { processed: 0 });
+  } finally { fw.wrapper.setResult = previous; }
+});

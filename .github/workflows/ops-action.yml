@@ -11,6 +11,12 @@ on:
         required: true
         type: choice
         options:
+          - new-automation
+          - edit-automation
+          - upsert-pipeline
+          - delete-pipeline
+          - decommission
+          - pipeline-run
           - pause
           - resume
           - promote

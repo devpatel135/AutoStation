@@ -32,6 +32,7 @@ CLASSIFICATIONS = ("public", "internal", "confidential", "restricted")
 
 
 def render_tree(src: Path, dst: Path, values: dict) -> list[Path]:
+    values = {"version": "0.1.0", "timeout_s": 1800, **values}
     written = []
     for f in sorted(src.rglob("*")):
         if f.is_dir():
@@ -78,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     if out.exists() and any(out.iterdir()):
         p.error(f"{out} already exists and is not empty")
 
-    values = {"name": a.name, "description": a.description.replace('"', "'"), "owner": a.owner,
+    values = {"version": "0.1.0", "timeout_s": 1800, "name": a.name, "description": a.description.replace('"', "'"), "owner": a.owner,
               "owner_team": a.owner_team, "classification": a.classification,
               "queue_name": a.name[len("automation-"):]}
     files = render_tree(src, out, values)
@@ -89,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     if not a.no_verify and template in ("python", "transactional"):
         env_dir = HERE.parent / "components" / "wrapper-core"
         env = dict(os.environ, WRAPPER_CORE_DIR=str(env_dir))
-        r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=out, env=env, capture_output=True, text=True)
+        r = subprocess.run(([sys.executable, "--module", "pytest"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "pytest"]) + [ "-q", "-p", "no:cacheprovider"], cwd=out, env=env, capture_output=True, text=True)
         print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()[-300:])
         if r.returncode != 0:
             print(r.stdout[-2000:] + r.stderr[-1000:])

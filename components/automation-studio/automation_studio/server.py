@@ -25,6 +25,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 try:
@@ -39,6 +40,7 @@ except ImportError:
         "or:      pip install fastapi uvicorn"
     )
 
+from .sessions import SessionStore
 from .chain import DesignSession, StepError, StepName, run_step
 from .context import StudioContext, build_studio_context
 from .scaffold import ScaffoldResult, scaffold_from_contract
@@ -47,8 +49,9 @@ from .scaffold import ScaffoldResult, scaffold_from_contract
 
 app = FastAPI(title="AUTOSTATION Studio", version="0.1.0")
 
-# Shared state — single-user dev tool; no persistence needed.
-_sessions: dict[str, DesignSession] = {}
+# This remains a loopback-only single-user developer tool; shared governance stays in the GitHub registry and reviewed workflows.
+_sessions = SessionStore(Path(os.environ.get("AUTOSTATION_STUDIO_DB", str(Path.home() / ".autostation" / "studio.db"))))
+_project: Path | None = Path(os.environ["AUTOSTATION_STUDIO_PROJECT"]).resolve() if os.environ.get("AUTOSTATION_STUDIO_PROJECT") else None
 _ctx_cache: StudioContext | None = None
 _ctx_lock = threading.Lock()
 
@@ -58,25 +61,94 @@ def _get_ctx(project: Path | None = None) -> StudioContext:
     with _ctx_lock:
         if _ctx_cache is None:
             _ctx_cache = build_studio_context()
+            selected = project or _project
+            if selected:
+                for filename in ("automation.yaml", "project.yaml", "README.md"):
+                    source = selected / filename
+                    if source.is_file() and not source.is_symlink():
+                        _ctx_cache.text += "\n\n[project " + filename + "]\n" + source.read_text(encoding="utf-8")[:8000]
     return _ctx_cache
+
+
+def _local_host(value: str) -> bool:
+    try:
+        host = urlsplit('http://' + value).hostname
+        return host in {'127.0.0.1', 'localhost', '::1'}
+    except ValueError:
+        return False
+
+
+@app.middleware('http')
+async def local_boundary(request, call_next):
+    # Local generation writes executable files. Defend against cross-origin requests
+    # and DNS rebinding without introducing another identity/permission system.
+    if not _local_host(request.headers.get('host', '')):
+        return JSONResponse({'detail': 'Local authoring accepts only loopback hosts'}, status_code=403)
+    origin = request.headers.get('origin')
+    if origin and origin != str(request.base_url).rstrip('/'):
+        return JSONResponse({'detail': 'Cross-origin local authoring is denied'}, status_code=403)
+    if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+        if request.headers.get('x-autostation-local') != '1':
+            return JSONResponse({'detail': 'Use the local AutoStation authoring interface'}, status_code=403)
+        chunks, size = [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > 1000000:
+                return JSONResponse({'detail': 'Request exceeds 1 MB'}, status_code=413)
+            chunks.append(chunk)
+        request._body = b''.join(chunks)
+    response = await call_next(request)
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+def _base_folder(raw):
+    if not isinstance(raw, str) or len(raw) > 300:
+        raise HTTPException(status_code=422, detail='out_dir must be a relative folder name')
+    parts = raw.replace('\\', '/').split('/') if raw else ['autostation-projects']
+    if raw.startswith(('/', '\\')) or any(p == '..' or ':' in p for p in parts):
+        raise HTTPException(status_code=400, detail='out_dir must stay beneath your home directory')
+    home = Path.home().resolve()
+    base = home.joinpath(*[p for p in parts if p not in ('', '.')]).resolve()
+    if base != home and home not in base.parents:
+        raise HTTPException(status_code=400, detail='out_dir escapes the home directory')
+    return base
 
 
 # ── REST endpoints ────────────────────────────────────────────────────────────
 
 @app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok", "version": "0.1.0"}
+async def health() -> dict[str, Any]:
+    return {"status": "ok", "version": "0.1.0", "local_authoring": True}
 
 
 @app.post("/api/sessions")
 async def create_session(body: dict[str, Any]) -> dict[str, str]:
-    goal = (body.get("goal") or "").strip()
+    goal = body.get("goal", "")
+    if not isinstance(goal, str) or len(goal) > 12000:
+        raise HTTPException(status_code=422, detail="goal must be text up to 12000 characters")
+    goal = goal.strip()
     if not goal:
         raise HTTPException(status_code=422, detail="goal is required")
     ctx = _get_ctx()
     session = DesignSession.start(goal, ctx)
     _sessions[session.session_id] = session
     return {"session_id": session.session_id}
+
+
+@app.post('/api/projects')
+async def create_template_project(body: dict[str, Any]):
+    project = body.get('project_yaml')
+    if not isinstance(project, dict):
+        raise HTTPException(status_code=422, detail='project_yaml must be an object')
+    base = _base_folder(body.get('out_dir', ''))
+    no_verify = body.get('no_verify', False)
+    if type(no_verify) is not bool:
+        raise HTTPException(status_code=422, detail='no_verify must be a boolean')
+    result = await asyncio.to_thread(scaffold_from_contract, project, base, no_verify=no_verify)
+    return {'success': result.success, 'out_path': str(result.out_path), 'output': result.output, 'error': result.error}
 
 
 @app.get("/api/sessions/{session_id}")
@@ -99,9 +171,13 @@ async def add_clarification(session_id: str, body: dict[str, Any]) -> dict[str, 
     s = _sessions.get(session_id)
     if s is None:
         raise HTTPException(status_code=404, detail="session not found")
-    text = (body.get("text") or "").strip()
+    text = body.get("text", "")
+    if not isinstance(text, str) or len(text) > 12000:
+        raise HTTPException(status_code=422, detail="clarification must be text up to 12000 characters")
+    text = text.strip()
     if text:
         s.add_clarification(text)
+        _sessions[session_id] = s
     return {"ok": True}
 
 
@@ -125,23 +201,14 @@ async def scaffold_session(session_id: str, body: dict[str, Any]) -> dict[str, A
     if not project_yaml:
         raise HTTPException(status_code=422, detail="contract has no project_yaml")
 
-    raw_out = (body.get("out_dir") or "").strip()
-    if raw_out:
-        # Sanitize via os.path.basename on each component before any path construction;
-        # this clears taint at the string level and prevents directory traversal.
-        raw_parts = raw_out.replace("\\", "/").split("/")
-        if any(p == ".." for p in raw_parts) or raw_out.startswith(("/", "\\")):
-            raise HTTPException(status_code=400, detail="out_dir must be a relative path without '..'")
-        safe_parts = [os.path.basename(p) for p in raw_parts if p not in ("", ".")]
-        if not safe_parts:
-            raise HTTPException(status_code=400, detail="out_dir must not be empty after normalization")
-        out_base = Path.home().joinpath(*safe_parts)
-    else:
-        out_base = Path.home() / "autostation-projects"
-    no_verify = bool(body.get("no_verify", True))
+    out_base = _base_folder(body.get('out_dir', ''))
+    no_verify = body.get('no_verify', False)
+    if type(no_verify) is not bool:
+        raise HTTPException(status_code=422, detail='no_verify must be a boolean')
 
     result: ScaffoldResult = await asyncio.to_thread(
-        scaffold_from_contract, project_yaml, out_base, no_verify=no_verify
+        scaffold_from_contract, project_yaml, out_base, no_verify=no_verify,
+        automation_yaml_additions=contract.get("automation_yaml_additions")
     )
     return {
         "success": result.success,
@@ -155,6 +222,11 @@ async def scaffold_session(session_id: str, body: dict[str, Any]) -> dict[str, A
 
 @app.websocket("/ws/{session_id}/{step_name}")
 async def run_step_ws(websocket: WebSocket, session_id: str, step_name: str) -> None:
+    origin = websocket.headers.get('origin')
+    host = websocket.headers.get('host', '')
+    if not _local_host(host) or (origin and origin != ('https://' if websocket.url.scheme == 'wss' else 'http://') + host):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
 
     s = _sessions.get(session_id)
@@ -177,6 +249,7 @@ async def run_step_ws(websocket: WebSocket, session_id: str, step_name: str) -> 
 
     try:
         result = await asyncio.to_thread(run_step, s, step)
+        _sessions[session_id] = s
         await websocket.send_text(json.dumps({
             "type": "result",
             "step": step.value,
@@ -212,7 +285,8 @@ if _STATIC.exists():
 
     @app.get("/")
     async def root() -> FileResponse:
-        return FileResponse(str(_STATIC / "index.html"))
+        site = os.environ.get('AUTOSTATION_SITE_DIR')
+        return FileResponse(str(Path(site) / 'index.html' if site else _STATIC / 'index.html'))
 else:
     @app.get("/")
     async def root_no_ui() -> JSONResponse:
@@ -222,6 +296,15 @@ else:
             "docs": "/docs",
             "note": "UI not built yet — use the REST API or WebSocket directly.",
         })
+
+
+@app.get('/studio')
+async def studio_wizard():
+    return FileResponse(_STATIC / 'index.html')
+
+
+if os.environ.get('AUTOSTATION_SITE_DIR'):
+    app.mount('/', StaticFiles(directory=os.environ['AUTOSTATION_SITE_DIR'], html=True), name='pages')
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -238,10 +321,15 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = _parse_args(argv)
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        raise SystemExit("Studio is a local development tool; use the existing GitHub Pages and reviewed workflows for team access")
     if args.project:
         # Warm the cache with project-specific context before accepting connections.
-        global _ctx_cache
-        _ctx_cache = build_studio_context()
+        global _ctx_cache, _project
+        _project = args.project.resolve()
+        os.environ["AUTOSTATION_STUDIO_PROJECT"] = str(_project)
+        _ctx_cache = None
+        _get_ctx(_project)
 
     print(f"AUTOSTATION Studio  →  http://{args.host}:{args.port}")
     uvicorn.run(

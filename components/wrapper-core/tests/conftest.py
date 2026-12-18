@@ -38,6 +38,10 @@ def _no_real_schtasks(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path, monkeypatch):
+    from wrapper_core import scheduler, secrets, selfheal
+    monkeypatch.setattr(selfheal, "runtime_platform", lambda: "windows-x64")  # legacy fixtures contain Windows framework archives
+    monkeypatch.setattr(secrets, "IS_MACOS", False)
+    monkeypatch.setattr(scheduler, "IS_MACOS", False)  # native launchd has dedicated injected tests
     home = tmp_path / "home"
     for k in list(__import__("os").environ):
         if k.startswith(("AUTOMAGIX_", "AUTOSTATION_", "AUTOMATION_PARAM_")):

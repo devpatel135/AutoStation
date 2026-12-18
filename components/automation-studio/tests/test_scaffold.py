@@ -240,3 +240,39 @@ def test_scaffold_extra_fields_in_project_yaml_stripped(tmp_path):
 
     if written_content:
         assert "automation_yaml_additions" not in written_content[0]
+
+
+def test_roundtrip_special_yaml_values(tmp_path):
+    from wrapper_core import miniyaml
+    data = {**MINIMAL_YAML, 'description': 'First: "quoted"\\path\nSecond # line', 'register': 'registry.yaml'}
+    path = tmp_path / 'project.yaml'
+    _write_project_yaml(data, path)
+    actual = miniyaml.load(path)
+    assert actual['description'] == data['description']
+    assert actual['register'] == 'registry.yaml'
+
+
+@pytest.mark.parametrize('name', ['../outside', '/outside', 'automation-x/../../bad', 'C:\\outside'])
+def test_reject_name_escape(tmp_path, name):
+    result = scaffold_from_contract({**MINIMAL_YAML, 'name': name}, tmp_path)
+    assert not result.success
+    assert 'invalid automation name' in result.error
+
+
+def test_real_scaffold_preserves_contract_configuration(tmp_path):
+    from wrapper_core import miniyaml
+    additions = {'synopsis_target': 'teams', 'llm': {'enabled': False}}
+    result = scaffold_from_contract({**MINIMAL_YAML, 'version': '1.2.3', 'timeout_s': 81},
+                                    tmp_path, automation_yaml_additions=additions)
+    assert result.success, result.error
+    descriptor = miniyaml.load(result.out_path / 'automation.yaml')
+    assert descriptor['version'] == '1.2.3'
+    assert descriptor['timeout_s'] == 81
+    assert descriptor['llm'] == {'enabled': False}
+    assert descriptor['synopsis_target'] == 'teams'
+
+
+def test_invalid_contract_does_not_leave_generated_project(tmp_path):
+    result = scaffold_from_contract(MINIMAL_YAML, tmp_path, automation_yaml_additions={'entrypoint': '../bad.py'})
+    assert not result.success
+    assert not (tmp_path / MINIMAL_YAML['name']).exists()

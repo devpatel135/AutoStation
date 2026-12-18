@@ -123,3 +123,17 @@ def test_redaction_nested_keys():
     out = redact_event(ev)
     assert out["data"]["ssn"] == REDACTED and out["data"]["customer"]["ssn"] == REDACTED
     assert out["data"]["customer"]["name"] == "n" and "sensitive_keys" not in out
+
+
+def test_installed_payload_cannot_bypass_unreleased_ring(paths, registry, monkeypatch):
+    from wrapper_core import selfheal
+    registry.add_automation('auto-a', '1.0.0', 'print(1)')
+    manifest = registry.manifest
+    manifest['automations']['auto-a']['rings'] = {'dev': '1.0.0'}
+    monkeypatch.setattr(selfheal, 'fetch_manifest', lambda *args, **kwargs: (manifest, False))
+    installed = paths.automation_dir('auto-a')
+    installed.mkdir(parents=True)
+    (installed / 'main.py').write_text('must not execute before promotion')
+    result = selfheal.run(paths, {'ring': 'broad', 'registry_url': str(registry.root)}, 'auto-a')
+    assert result.halted
+    assert 'not released in ring broad' in result.halt_reason

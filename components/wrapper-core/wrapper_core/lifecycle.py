@@ -122,6 +122,8 @@ def uninstall_automation(name: str, paths: Paths | None = None, scheduler: Sched
             if f.exists():
                 secrets.wipe_file(f)
                 report["removed"].append(str(f))
+        for retired in paths.secrets.glob('*.keychain-retired'):
+            secrets.wipe_file(retired)  # failed vault deletion must retain its revocation reference
         tmp = paths.secrets / "tmp"  # materialised git-ssh keys (normally wiped right after each push; a crash can leave one)
         if tmp.is_dir():
             for f in tmp.iterdir():

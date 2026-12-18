@@ -74,9 +74,10 @@ def test_installer_workflow_publishes_the_download_and_smoke_tests_the_browser_r
     assert "LOGGING_TOKEN" in text and "/NORUN" in text      # smoke must not pollute live logs
 
 
-def test_release_auto_promotes_and_stays_append_only():
+def test_release_enters_dev_and_stays_append_only():
     text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    assert "--auto-promote" in text and "append-only" in text and "build_framework_bundle.py" in text
+    assert "--auto-promote" not in text
+    assert "--bootstrap-rings dev" in text and "append-only" in text and "build_framework_bundle.py" in text
 
 
 def test_ops_action_passes_inputs_via_env_not_shell_interpolation():

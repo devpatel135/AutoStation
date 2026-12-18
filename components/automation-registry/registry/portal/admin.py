@@ -368,5 +368,7 @@ On-demand triggers skip the MR (no manifest change) and go to a protected <code>
   <div id="out"></div>
 </div>
 <script type="application/json" id="admin-data">{json_for_script(data)}</script>"""
+    from . import manage
+    body += manage.panel(m, config)
     return layout("Admin", body, config=config, active="admin", manifest_text=manifest_text,
-                  extra_js=f"<script>{ADMIN_JS}</script>", status_data=status_data)
+                  extra_js=f"<script>{ADMIN_JS}</script><script>{manage.SCRIPT}</script>", status_data=status_data)

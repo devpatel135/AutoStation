@@ -1,0 +1,74 @@
+# Shipping traceability and remaining qualification
+
+The product direction is the existing GitHub Pages application, its current theme,
+registry and reviewed GitHub/GitLab workflows. Per-automation installers target
+Windows and macOS. No separate hosted control plane, tenant database or replacement
+identity system is part of this change. See [product usage](GITHUB_PRODUCT.md).
+
+This status maps the original repository review and acceptance exercise to actual
+implementation. Source implementation and passing automated tests do not establish
+that a published binary, enterprise integration or target automation was qualified.
+Final suite counts belong in the change's validation report; this document describes
+what those tests establish and what remains for owners to prove.
+
+## Capability and completion matrix
+
+| Original requirement | Existing implementation retained / work added | Evidence and remaining work |
+|---|---|---|
+| Keep existing runtime and activity library | Existing run lifecycle, retries, item logging, SDK, browser recorder, diagnostics, queues and approvals remain | Existing Python/Node suites and offline lifecycle tests remain regression gates. Real target-system behavior still needs pilot evidence. |
+| Standalone team use | Existing Pages interface and GitOps delivery remain authoritative; optional local Studio companion handles source generation | This remains an engineering-operated Git-native product. Guided team infrastructure provisioning and entirely in-product source editing/release management are incomplete. |
+| Users and adjustable permissions | GitHub/GitLab accounts and repository teams; protected PR/MR approval; optional operator_access role/action/target policy | CI tests exercise denial, mutation ordering and pipeline-reference scopes. Provider configuration must be applied and reviewed by repository owners. This is not independent application identity, SSO provisioning or hard tenant isolation. |
+| Create and import automations | Existing scaffolders/recorder retained; Node template added; version/timeout preserved; local contract settings transferred | Template, real Node starter and generated-project lifecycle tests. Generic archive/dependency import and a universal visual designer are not implemented. |
+| Persist authoring | Local Studio sessions, context snapshots, clarifications and results stored in SQLite | Restart/delete tests; same-origin/loopback boundary tests. Shared simultaneous editing, server-side project libraries and team draft synchronization remain outside this static architecture. |
+| Existing UI management | Current Fleet/Admin panel gains reviewed create/edit requests and pipeline management; no new theme | Generated site, escaping, workflow parity and provider integration tests. GitHub/GitLab remain the place to authenticate, inspect and approve changes. |
+| Schedules and metadata | Reviewed allowlisted automation edits, validation, real timezone checks; existing endpoint scheduler retained with native platform integration | Invalid edit tests preserve the original manifest. Sleep, DST/session availability and managed-device behavior need native qualification. |
+| Pipelines | Named event chains in the manifest; 2–4 distinct same-ring automations, poll slots, flat parameters, explicit signed operator-trigger lineage and definition digest | Registry validation and trigger/lifecycle tests cover lineage, ring/slot checks and preventing unrelated runs advancing a chain. No durable workflow database, arbitrary DAG, loops, output expressions, parallel joins or transactional rollback is implemented. |
+| Release governance | Existing immutable packages and promotion/rollback operations retained; default main delivery targets dev | Release-policy CLI/workflow tests. Existing broad/pilot assignments and provider branch protections require owner review before a real rollout. |
+| Monitoring and diagnostics | Existing run/evidence dashboards, fleet status, alerts, diagnosis, doctor and debug bundles retained | Existing rendering, analytics and offline end-to-end tests. Live integration freshness/latency, long-term retention/capacity and private access require deployment validation. |
+| Shared telemetry trust | Existing transport and documented data boundaries retained; named pipelines carry explicit provenance | Shared installer-carried logging credentials and public Pages exposure are not solved by role policy or provenance fields. Logs remain advisory. A future authenticated ingestion boundary is still a separate requirement if stronger trust is needed. |
+| Queues and approvals | Existing local durable queues and local approver/UI/CLI retained | Existing activity tests. Distributed worker queue fan-out, remote identity-backed business approvals and cross-machine transaction leasing remain unimplemented. |
+| Native credentials | Windows security integrations retained; macOS native adapter path added | Unit/adapter tests do not prove real Keychain prompts, enterprise policy, rotation or vault recovery; exercise under the installing account. Never enable insecure development fallbacks for production. |
+| OS-specific runtime artifacts | Registry platform_artifacts records keyed by OS/architecture; checksum, URL and path checks; native framework selection | Metadata/selection tests include wrong OS, unsafe paths, hashes and legacy compatibility. Publish actual native bundles and qualify them on every advertised architecture. |
+| Windows/macOS install menus | Existing install cards gain OS labels/icons and qualified per-automation release metadata | Generated final-shell/menu tests. Unavailable or unqualified Mac artifacts stay disabled; a UI option is not an installer qualification result. |
+| Installer distribution | Existing Windows installer retained; Mac application/installer build and signing/qualification paths supplied | Build plans and scripted native smoke checks. Production certificates, signing/notarization, real downloaded install/upgrade/uninstall and managed-machine verification remain owner actions. |
+| Dependencies and supply chain | Existing pinned actions, provenance/SBOM tools retained; generated GitHub workflows use separate platform checkout | PR jobs have no deployment secrets and upload no release. Owners must set/review protected platform repository/ref variables and bundled-software redistribution rights. |
+| Backup, restore and upgrades | Existing runbooks and Git history remain; Studio local state is explicit | Restore procedures must include endpoint data and native vault recovery. Full stateful product upgrade/restore qualification is not completed by these source changes. |
+| Migration and support | Existing UiPath inventory/parity tools, examples, support channels and runbooks retained | Regression tests retained. Independent teams still need a documented pilot and a named owner/support model before broad release. |
+
+## Original acceptance exercise
+
+| Acceptance item | Current status | What completes it |
+|---|---|---|
+| 1. Clean install and workspace setup on both OSes | Build/menu implementation and automation metadata checks; no new shared workspace service | Owner publishes actual signed/native-qualified per-automation installers; independent users install on clean supported OS/CPU combinations and connect to the existing registry. |
+| 2. Role and permission denial through direct operations | Provider-scoped operator policies and direct CI operation tests implemented | Apply branch/Pages/team settings in the real provider and test approved/denied users, including revoked identities and pipeline reference targets. |
+| 3. Create API/file and browser automation; import existing code | Existing examples, recorder and local templates available; generated GitHub CI added | Independent team records/configures real target workflow, moves/imports source through existing repo PRs and proves behavior. Broad drag-and-drop/import management remains open. |
+| 4. Persist parameters/connections across restart without leakage | Local design persistence and native credential paths; bounded metadata and rendering checks | Real native-vault tests, connector setup and data-classification review. Team connection-management UI and centrally managed secrets remain open. |
+| 5. Dev/pilot/broad release and enforcement | Existing release controls plus dev-only main delivery regression coverage | Configure real provider approvals and demonstrate staged deployment/rollback on pilot machines. Legacy unsigned development installer publication is not production approval. |
+| 6. Pipeline dependency, condition/failure and human approval | Existing event/outcome chaining plus named lineage; existing local approvals retained | Prove supported event-chain behavior on live endpoints. Durable pipeline conditions/output mapping and centralized identity-backed approvals are not implemented by this Git-native change. |
+| 7. Worker/server restart, disconnection and uncertain external effects | Existing endpoint recovery/spooling and bounded chain deduplication retained | Inject failures on native pilot machines; verify target effects before retry. Exactly-once external effects and distributed transactional recovery remain open. |
+| 8. Pause, cancellation, rollback and identity revocation | Existing future-run pause/rollback and provider-role restrictions retained | Demonstrate provider revocation and pause propagation. Active-run remote cancellation/emergency termination is not supplied by the static portal. |
+| 9. Rotate credentials and registry trust keys | Existing rotation mechanisms/runbooks retained with native adapters | Owner performs actual overlapping credential/key rotation, revocation and recovery on both OSes. |
+| 10. Upgrade and restore populated installation | Existing installer/self-heal and compatibility foundations retained | Native upgrade/downgrade boundaries, saved local designs, data backup and native-vault recovery must be qualified. |
+| 11. Uninstall one automation without harming another | Existing shared-component uninstall behavior retained; native installers extended | Run downloaded installer/uninstaller on each OS and verify schedules, shared runtime, local state and deliberate credential/data retention. |
+| 12. Independent team diagnoses an induced failure | Existing doctor/evidence/alerts/runbooks retained | A team that did not build AutoStation completes onboarding and incident exercise without developer assistance. |
+
+## Owner release actions
+
+1. Configure repository/team access, Pages visibility, protected branches,
+   CODEOWNERS and approved operator policies in the actual GitHub/GitLab projects.
+2. Configure signing identities and protected CI variables. Build immutable native
+   runtimes and per-automation installers; preserve checksums and build evidence.
+3. On each advertised OS/architecture, download through the final install menu and
+   verify signature/trust, install as the supported user, run the actual payload,
+   restart/login, exercise schedules and OS prompts, upgrade and uninstall. Keep
+   the resulting qualification evidence with the release.
+4. Publish reviewed installer metadata only for artifacts that passed those checks.
+   Enable Mac download links only with the matching signed, verified artifact and
+   evidence. Do not relabel a generated build as verified.
+5. Validate real browser/SSO, proxy/certificate, LLM and notification integrations,
+   retention/private-data settings and recovery runbooks. Complete an independent
+   pilot before broad promotion.
+
+The repository now contains additional product functionality and regression tests.
+The open items above remain part of the shipping assessment; they must not be
+removed from the backlog or described as complete because the site builds.

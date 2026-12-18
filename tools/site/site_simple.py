@@ -12,6 +12,8 @@ import re
 
 import site_common as sc
 from site_common import SiteConfig, esc
+from site_install import automation_install_menu
+from site_authoring import authoring_body
 
 from registry.portal import common as portal_common
 
@@ -61,7 +63,7 @@ def home_view(cfg: SiteConfig, manifest: dict) -> str:
     return (
         '<section class="home">'
         "<h1>Unattended automation, installed in one click</h1>"
-        '<p class="lead">Install an automation on your own Windows account, then watch it run: updates, retries and logs are handled for you.</p>'
+        '<p class="lead">Choose a compatible automation and operating system, then follow its installer guide. Updates, retries and logs use the existing runtime.</p>'
         '<div id="fleet-now" class="fleet-now"><p class="sub">Loading status&hellip;</p></div>'
         '<p class="quick"><a class="btn primary" href="#/install">Install an automation</a> <a class="btn" href="#/fleet">Open Fleet</a></p>'
         f'<p class="sub">{n} automation{"" if n == 1 else "s"} available &middot; <a href="#/docs">Documentation</a> &middot; '
@@ -90,17 +92,17 @@ def install_view(cfg: SiteConfig, manifest: dict, details: dict[str, str]) -> st
         rows.append(
             f'<article class="iitem" id="a-{esc(name)}-card"><div class="irow"><div><div class="iname">{esc(name)}</div>'
             f'<div class="isum">{esc(desc[:200])}</div><div class="irings">{_pill(status, "ok" if status == "active" else "sys")} {_rings(entry)}</div></div>'
-            f'<a class="btn primary big" href="{esc(cfg.installer_url(name))}">Download installer</a></div>'
+            f'{automation_install_menu(name, entry, cfg)}</div>'
             f'<details class="idetails" id="a-{esc(name)}"><summary>Verify the download, what it changes, silent install, Intune / SCCM</summary>'
             f'<div class="ibody">{guide}</div></details></article>')
     body = "".join(rows) or '<p class="sub">No automations are published yet.</p>'
     return (
         '<section class="install"><h1>Install an automation</h1>'
-        "<p class=\"lead\">Download, run, done. It installs for your own Windows account only: no administrator rights, no services. "
-        "Updates arrive on their own.</p>"
+        "<p class=\"lead\">Choose an available installer for the operating system supported by that automation. "
+        "Download availability and verification status are shown for each target.</p>"
         f"{body}"
         '<details class="more"><summary>Before you start, other ways to install, and rolling out to a team</summary><div class="ibody">'
-        "<p><strong>You need</strong> Windows 10 or 11 (64-bit) and Microsoft Edge for browser automations. The installer is self-contained. "
+        "<p><strong>For Windows installers</strong> Windows 10 or 11 (64-bit) and Microsoft Edge for browser automations. The installer is self-contained. "
         "Pick a ring only if told to: <strong>broad</strong> is the stable default, <strong>pilot</strong> gets changes first, <strong>dev</strong> is for developers "
         "(switch later by re-running the installer with <code>/RING=...</code>).</p>"
         '<p><strong>Prefer a script?</strong> <a href="install/bootstrap.ps1" download>bootstrap.ps1</a> downloads the installer, verifies its SHA-256, '
@@ -185,7 +187,7 @@ def fleet_view(cfg: SiteConfig, manifest: dict, parts: dict[str, str]) -> str:
     v_body, _ = get("program")
     sections = [
         _section("problems", "Problems", problems),
-        _section("automations", "Automations", automations_body(manifest)),
+        _section("automations", "Automations", automations_body(manifest) + authoring_body()),
         _section("runs", "Runs", "", lazy="runs"),
         _section("machines", "Machines", m_body or '<p class="sub">Nothing to show yet: machines appear after they report once.</p>', m_hint),
         _section("schedules", "Schedules", s_body or '<p class="sub">Nothing to show yet.</p>', s_hint),

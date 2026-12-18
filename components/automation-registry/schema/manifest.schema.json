@@ -7,6 +7,8 @@
   "required": ["schema_version", "components", "automations"],
   "additionalProperties": true,
   "properties": {
+    "operator_access": {"type": "object", "required": ["enforced", "roles"], "additionalProperties": false, "properties": {"enforced": {"type": "boolean"}, "roles": {"type": "object", "additionalProperties": {"type": "object", "required": ["members", "actions", "targets"], "additionalProperties": false, "properties": {"members": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "actions": {"type": "array", "minItems": 1, "items": {"type": "string"}}, "targets": {"type": "array", "minItems": 1, "items": {"type": "string"}}}}}}},
+    "pipelines": {"type": "object", "propertyNames": {"pattern": "^[a-z0-9][a-z0-9-]{1,62}$"}, "additionalProperties": {"$ref": "#/$defs/pipeline"}},
     "schema_version": { "const": 1 },
     "fleet": {
       "type": "object",
@@ -75,6 +77,14 @@
       "properties": {
         "url": { "type": "string", "minLength": 1, "description": "Relative to the registry base, or an absolute http(s) URL." },
         "sha256": { "$ref": "#/$defs/sha256" },
+        "platform_artifacts": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "enum": ["windows-x64", "macos-arm64", "macos-x64"] },
+          "additionalProperties": {
+            "type": "object", "required": ["url", "sha256"], "additionalProperties": false,
+            "properties": { "url": { "type": "string", "minLength": 1 }, "sha256": { "$ref": "#/$defs/sha256" } }
+          }
+        },
         "requires": {
           "type": "object",
           "additionalProperties": false,
@@ -213,7 +223,102 @@
         "error_handling": { "$ref": "#/$defs/errorHandling" },
         "notify_on_complete": { "type": "boolean" },
         "triggers": { "type": "array", "items": { "$ref": "#/$defs/trigger" } },
+        "installers": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "windows": { "type": "object", "additionalProperties": false, "properties": { "x64": { "$ref": "#/$defs/installer" } } },
+            "macos": { "type": "object", "additionalProperties": false, "properties": { "arm64": { "$ref": "#/$defs/installer" }, "x64": { "$ref": "#/$defs/installer" } } }
+          }
+        },
+        "platforms": {"type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": {"enum": ["windows", "macos"]}},
         "catalog": { "$ref": "#/$defs/catalog" }
+      }
+    },
+    "pipelineStep": {
+      "type": "object",
+      "required": [
+        "automation",
+        "ring",
+        "slot"
+      ],
+      "properties": {
+        "automation": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{1,62}$"
+        },
+        "ring": {
+          "enum": [
+            "dev",
+            "pilot",
+            "broad"
+          ]
+        },
+        "slot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "on_status": {
+          "enum": [
+            "success",
+            "failed",
+            "partial",
+            "any"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "pipeline": {
+      "type": "object",
+      "required": [
+        "description",
+        "owner",
+        "steps"
+      ],
+      "properties": {
+        "model": {
+          "const": "event-chain"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "owner": {
+          "type": "string"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/pipelineStep"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "installer": {
+      "type": "object", "required": ["version", "url", "sha256", "signed", "verified"], "additionalProperties": false,
+      "properties": {
+        "version": { "$ref": "#/$defs/semver" }, "url": { "type": "string", "minLength": 1 },
+        "sha256": { "$ref": "#/$defs/sha256" }, "signed": { "type": "boolean" }, "verified": { "type": "boolean" },
+        "qualification_evidence": { "type": "string", "minLength": 1 }, "size": { "type": "integer", "minimum": 1 }
       }
     }
   }

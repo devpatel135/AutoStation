@@ -142,3 +142,51 @@ automations:
       minutes_per_item: 0
       tags:
         - new
+  automation-health-check:
+    description: Read-only runtime and scheduling health check for Windows and macOS
+    owner: automation-platform@example.com
+    owner_team: Automation Platform
+    systems:
+      - none
+    data_classification: internal
+    status: paused
+    paused_reason: "awaiting first release (new automation skeleton)"
+    llm_allowed_classification: internal
+    rings: {}
+    versions: {}
+    schedule:
+      timezone: UTC
+      expected_duration_ms:
+        baseline: 120000
+        warn_threshold: 2.0
+      maintenance_windows:
+        - days:
+            - Saturday
+            - Sunday
+      slots:
+        - id: daily
+          type: daily
+          time: "09:00"
+          params: {}
+    error_handling:
+      max_retries: 3
+      network_retry_wait_s: 60
+      backoff_multiplier: 2.0
+      skip_on_data_error: true
+      escalate_after_retries: true
+    notify_on_complete: false
+    catalog:
+      summary: Read-only runtime and scheduling health check for Windows and macOS
+      systems:
+        - none
+      owner_team: Automation Platform
+      data_classification: internal
+      process_owner: automation-platform@example.com
+      links: []
+      minutes_per_item: 0
+      tags:
+        - health
+        - cross-platform
+    platforms:
+      - windows
+      - macos

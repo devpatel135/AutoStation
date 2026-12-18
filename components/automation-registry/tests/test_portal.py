@@ -201,7 +201,7 @@ def test_xss_escaping_everywhere(tmp_path, mpath):
     # only our own scripts exist: theme head, theme toggle, page script (+ json data block on admin)
     for rel in ("index.html", "admin.html"):
         scripts = re.findall(r"<script[^>]*>", read(out, rel))
-        assert all(s in ("<script>", '<script type="application/json" id="admin-data">') for s in scripts), scripts
+        assert all(s in ("<script>", '<script type="application/json" id="admin-data">', '<script type="application/json" id="managed-data">') for s in scripts), scripts
     # a hostile gitlab_url falls back to the safe default in the admin data
     data = json.loads(re.search(r'id="admin-data">(.*?)</script>', read(out, "admin.html"), re.S).group(1))
     assert data["config"]["gitlab_url"].startswith("https://")

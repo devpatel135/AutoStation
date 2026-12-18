@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 C = ROOT / "components"
 
 SUITES: list[tuple[str, Path, list[str], str]] = [
+    ("automation-health-check", C / "automations" / "automation-health-check", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], "py"),
     ("wrapper-core", C / "wrapper-core", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], "py"),
     ("automation-logging", C / "automation-logging", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], "py"),
     ("automation-registry", C / "automation-registry", [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"], "py"),

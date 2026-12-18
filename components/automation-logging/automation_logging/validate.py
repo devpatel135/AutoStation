@@ -133,6 +133,15 @@ def _validate_run(rec: dict) -> str | None:
             return f"run: {key} is not a string"
     if rec.get("ring") is not None and rec["ring"] not in RINGS:
         return "run: unknown ring"
+    if any(k in rec for k in ('pipeline', 'pipeline_run', 'pipeline_step', 'pipeline_digest')):
+        if not isinstance(rec.get('pipeline'), str) or not NAME_RE.fullmatch(rec['pipeline']):
+            return 'run: bad pipeline name'
+        if not isinstance(rec.get('pipeline_run'), str) or not re.fullmatch(r'[0-9a-f]{32}', rec['pipeline_run']):
+            return 'run: bad pipeline run identifier'
+        if type(rec.get('pipeline_step')) is not int or not 0 <= rec['pipeline_step'] <= 3:
+            return 'run: bad pipeline step'
+        if not isinstance(rec.get('pipeline_digest'), str) or not re.fullmatch(r'[0-9a-f]{64}', rec['pipeline_digest']):
+            return 'run: bad pipeline definition digest'
     events = rec.get("events", [])
     if not isinstance(events, list) or len(events) > MAX_EVENTS:
         return "run: events is not a bounded list"

@@ -21,6 +21,7 @@ This is the fast, offline path.  The LLM-guided design chain lives in
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -67,7 +68,9 @@ def _load_yaml(path: Path) -> dict:
                 raise ProjectError(f"project.yaml line {lineno}: expected 'key: value'")
             k, _, v = line.partition(":")
             k, v = k.strip(), v.strip()
-            if (v.startswith('"') and v.endswith('"')) or (v.startswith("'") and v.endswith("'")):
+            if v.startswith('"') and v.endswith('"'):
+                v = json.loads(v)
+            elif v.startswith("'") and v.endswith("'"):
                 v = v[1:-1]
             data[k] = v
         return data
@@ -102,6 +105,8 @@ def load_project(path: Path) -> dict:
     except (TypeError, ValueError):
         raise ProjectError("timeout_s must be an integer")
 
+    if not 1 <= proj["timeout_s"] <= 86400:
+        raise ProjectError("timeout_s must be between 1 and 86400")
     return proj
 
 
@@ -119,6 +124,8 @@ def scaffold(proj: dict, out: Path) -> list[Path]:
         raise ProjectError(f"no template {runtime!r} found (looked in {src})")
 
     values = {
+        "version":        proj["version"],
+        "timeout_s":      proj["timeout_s"],
         "name":           proj["name"],
         "description":    str(proj["description"]).replace('"', "'"),
         "owner":          proj["owner"],
@@ -171,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         env_dir = HERE.parent / "components" / "wrapper-core"
         env = dict(os.environ, WRAPPER_CORE_DIR=str(env_dir))
         r = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+            ([sys.executable, "--module", "pytest"] if getattr(sys, "frozen", False) else [sys.executable, "-m", "pytest"]) + [ "-q", "-p", "no:cacheprovider"],
             cwd=out, env=env, capture_output=True, text=True,
         )
         last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()[-300:]

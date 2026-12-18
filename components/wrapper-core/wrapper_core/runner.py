@@ -147,6 +147,12 @@ def _descriptor(adir: Path) -> dict:
     d = miniyaml.load(f)
     if not isinstance(d, dict) or not d.get("entrypoint"):
         raise ValueError("automation.yaml needs an entrypoint")
+    declared = d.get('platforms')
+    current = {'darwin': 'macos', 'win32': 'windows'}.get(sys.platform)
+    if declared is not None and (not isinstance(declared, list) or not declared or
+            not all(isinstance(p, str) and p in {'windows', 'macos'} for p in declared) or
+            (current is not None and current not in declared)):
+        raise ValueError('Automation does not support this operating system')
     d.setdefault("runtime", "python")
     d.setdefault("timeout_s", 1800)
     d.setdefault("args", [])
@@ -159,11 +165,12 @@ def build_command(paths: Paths, adir: Path, desc: dict) -> tuple[list[str], dict
     args = [str(a) for a in desc.get("args") or []]
     wrapper_dir = paths.wrapper_core if (paths.wrapper_core / "wrapper_core").exists() else Path(__file__).resolve().parent.parent
     if runtime == "python":
-        cmd = [os.environ.get("AUTOMAGIX_PYTHON", sys.executable), entry] + args
+        python = os.environ.get("AUTOMAGIX_PYTHON", sys.executable)
+        cmd = [python] + (["--payload"] if getattr(sys, "frozen", False) and python == sys.executable else []) + [entry] + args
         extra_env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(wrapper_dir), os.environ.get("PYTHONPATH", "")]))
         extra_env["PYTHONUTF8"] = "1"
     elif runtime == "node":
-        node = os.environ.get("AUTOMAGIX_NODE") or str(paths.framework / "node" / "node.exe")
+        node = os.environ.get("AUTOMAGIX_NODE") or str(paths.framework / "node" / ("node.exe" if os.name == "nt" else "node"))
         if not Path(node).exists():
             node = shutil.which("node") or node
         cmd = [node, entry] + args
@@ -380,7 +387,8 @@ def run_automation(name: str, slot_id: str | None = None, dry_run: bool = False,
         slot_params = _as_dict((slot or {}).get("params")).copy()
         invocations: list[tuple[dict, str | None]]
         if slot and slot.get("type") == "poll":
-            invocations = [({**slot_params, **_as_dict(t.get("params"))}, t.get("id")) for t in heal.triggers]
+            invocations = [({**slot_params, **_as_dict(t.get("params"))}, t.get("id")) for t in heal.triggers
+                           if not t.get("slot") or t.get("slot") == slot_id]
             if not invocations:
                 log.info("%s poll: no pending triggers", name)
                 return RunOutcome(None, EXIT_OK)
@@ -431,6 +439,13 @@ def _run_once(paths, cfg, name, slot_id, params, trigger_id, heal, entry, schedu
     record = base_record(ctx.run_id, params)
     if trigger_id:
         record["trigger_id"] = trigger_id
+        trigger = next((t for t in heal.triggers if t.get('id') == trigger_id), {})
+        if (isinstance(trigger.get('pipeline'), str) and isinstance(trigger.get('pipeline_run'), str)
+                and type(trigger.get('pipeline_step')) is int and 0 <= trigger['pipeline_step'] <= 3
+                and isinstance(trigger.get('pipeline_digest'), str)):
+            provenance = {k: trigger[k] for k in ('pipeline', 'pipeline_run', 'pipeline_step', 'pipeline_digest')}
+            record.update(provenance)
+            log_event('pipeline_step', provenance)
     adir = paths.automation_dir(name)
 
     try:

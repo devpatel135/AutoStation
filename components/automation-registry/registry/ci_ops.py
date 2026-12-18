@@ -232,19 +232,30 @@ def run_action(env: dict, manifest_path: Path, *, api: GitLab | None = None, dry
     result: dict = {"ok": True, "action": action, "target": target or "fleet", "actor": actor, "changed": False}
 
     doc = None
-    if action == "trigger-add":
+    if action in ("trigger-add", "pipeline-run"):
         if api:
             text = api.get_file(triggers_rel, TRIGGERS_BRANCH)
             doc = store.load_triggers_text(text) if text else {"schema_version": 1, "triggers": []}
         else:
             doc = store.load_triggers(mp.parent / store.TRIGGERS_FILE)
+    from . import policy
+    policy.authorize(m, env, action, target, ops.ACTION_PARAMS)
+    # A pipeline name is not a permission tunnel into another team's automation.
+    if action in ('upsert-pipeline', 'pipeline-run'):
+        definition = params if action == 'upsert-pipeline' else (m.get('pipelines') or {}).get(target, {})
+        if isinstance(definition, dict) and isinstance(definition.get('steps'), list):
+            for step in definition['steps']:
+                if isinstance(step, dict) and isinstance(step.get('automation'), str):
+                    policy.authorize(m, env, 'pipeline-use' if action == 'upsert-pipeline' else 'trigger-add',
+                                     step['automation'], ops.ACTION_PARAMS)
+
     res = ops.apply_action(m, action, target, reason, params, triggers_doc=doc, actor=actor)
     result.update(summary=res.summary, mr_title=res.mr_title)
     if not (res.manifest_changed or res.triggers_changed):
         return result
     result["changed"] = True
 
-    if action == "trigger-add":
+    if action in ("trigger-add", "pipeline-run"):
         text = json.dumps(doc, indent=2, sort_keys=True) + "\n"
         if not dry_run:
             if api:

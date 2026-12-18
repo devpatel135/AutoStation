@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -18,11 +19,20 @@ from .paths import Paths
 
 ENTROPY = b"AUTOMAGIX-v1"
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 _DEV_PREFIX = b"DEVONLY:"
 
 
 class SecretError(RuntimeError):
     pass
+
+
+def _mac_target(target: str) -> str:
+    # Per-automation Mac apps use independent runtime homes. Vault targets must use
+    # the same boundary, otherwise uninstalling one app removes another app's keys.
+    import hashlib
+    profile = hashlib.sha256(str(Paths().root.expanduser().resolve()).encode()).hexdigest()[:24]
+    return 'profile/' + profile + '/' + target
 
 
 def _allow_insecure() -> bool:
@@ -64,11 +74,23 @@ if IS_WINDOWS:
         return _from_blob(out)
 else:
     def dpapi_protect(data: bytes) -> bytes:
+        if IS_MACOS and not _allow_insecure():
+            import uuid
+            from . import native_credentials
+            target = "blob/" + uuid.uuid4().hex
+            native_credentials.write(target, base64.b64encode(data).decode("ascii"))
+            return b"KEYCHAIN:" + target.encode("ascii")
         if not _allow_insecure():
             raise SecretError("DPAPI is only available on Windows (set AUTOMAGIX_ALLOW_INSECURE_SECRETS=1 for dev/CI)")
         return _DEV_PREFIX + base64.b64encode(data)
 
     def dpapi_unprotect(blob_bytes: bytes) -> bytes:
+        if IS_MACOS and blob_bytes.startswith(b"KEYCHAIN:"):
+            from . import native_credentials
+            value = native_credentials.read(blob_bytes[9:].decode("ascii"))
+            if value is None:
+                raise SecretError("Keychain item missing or unavailable")
+            return base64.b64decode(value, validate=True)
         if not _allow_insecure():
             raise SecretError("DPAPI is only available on Windows (set AUTOMAGIX_ALLOW_INSECURE_SECRETS=1 for dev/CI)")
         if not blob_bytes.startswith(_DEV_PREFIX):
@@ -80,14 +102,66 @@ def _dev_roundtrip_ok(blob: bytes) -> bool:
     return blob.startswith(_DEV_PREFIX)
 
 
+def _keychain_reference(blob: bytes) -> str | None:
+    if re.fullmatch(rb'KEYCHAIN:blob/[0-9a-f]{32}', blob):
+        return blob[9:].decode('ascii')
+    return None
+
+
+def _replace_keychain_file(dst: Path, blob: bytes) -> None:
+    """Retain old vault references durably until native deletion succeeds.
+
+    The new marker becomes authoritative atomically. A retired marker records the old
+    vault entry across crashes or denied deletion, so cleanup can be retried safely.
+    """
+    import uuid
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    staging = dst.with_name(dst.name + '.' + uuid.uuid4().hex + '.new')
+    retired = None
+    try:
+        with open(staging, 'xb') as output:
+            os.chmod(staging, 0o600)
+            output.write(blob)
+            output.flush()
+            os.fsync(output.fileno())
+        if dst.exists():
+            old = dst.read_bytes()
+            if _keychain_reference(old):
+                retired = dst.with_name(dst.name + '.' + uuid.uuid4().hex + '.keychain-retired')
+                with open(retired, 'xb') as output:
+                    os.chmod(retired, 0o600)
+                    output.write(old)
+                    output.flush()
+                    os.fsync(output.fileno())
+        os.replace(staging, dst)
+    except BaseException:
+        # Old authoritative marker is intact if replacement failed. Remove only the
+        # uncommitted new key; retain its staging reference if native cleanup fails.
+        if staging.exists():
+            recovery = staging.with_name(staging.name + '.keychain-retired')
+            os.replace(staging, recovery)
+            wipe_file(recovery)
+        if retired is not None:
+            retired.unlink(missing_ok=True)  # duplicate old reference, dst still owns it
+        raise
+    if retired is not None:
+        wipe_file(retired)  # failure leaves an owner-only recovery marker, never an orphan
+
+
 def protect_file(src: Path, dst: Path, delete_input: bool = False) -> None:
     """Encrypt `src` to `dst` (DPAPI user scope) with an owner-only ACL; optionally wipe+delete the plaintext."""
     data = Path(src).read_bytes()
+    if IS_MACOS and not _allow_insecure():
+        for retired in Path(dst).parent.glob("*.keychain-retired"):
+            wipe_file(retired)
     blob = dpapi_protect(data)
     dst = Path(dst)
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(blob)
-    restrict_to_owner(dst)
+    if IS_MACOS and _keychain_reference(blob):
+        _replace_keychain_file(dst, blob)
+    else:
+        dst.write_bytes(blob)
+        restrict_to_owner(dst)
     if delete_input:
         wipe_file(Path(src))
 
@@ -98,6 +172,16 @@ def unprotect_file(path: Path) -> bytes:
 
 def wipe_file(path: Path) -> None:
     """Best-effort overwrite then delete (SSDs make true wiping impossible; this limits casual recovery)."""
+    if IS_MACOS and path.exists() and path.stat().st_size < 1024:
+        reference = _keychain_reference(path.read_bytes())
+        if reference:
+            from . import native_credentials
+            try:
+                removed = native_credentials.delete(reference)
+                if not removed and native_credentials.read(reference) is not None:
+                    raise SecretError('Native credential deletion was not confirmed')
+            except Exception as exc:
+                raise SecretError('Native credential deletion failed; reference file retained for retry') from exc
     try:
         size = path.stat().st_size
         with open(path, "r+b") as f:
@@ -177,12 +261,22 @@ else:
         return "AUTOMAGIX_CRED_" + "".join(c if c.isalnum() else "_" for c in target.upper())
 
     def credman_read(target: str) -> str | None:
+        if IS_MACOS and not _allow_insecure():
+            from . import native_credentials
+            return native_credentials.read(_mac_target(target))
         return os.environ.get(_env_key(target))
 
     def credman_write(target: str, secret: str, username: str = "automagix") -> None:
+        if IS_MACOS and not _allow_insecure():
+            from . import native_credentials
+            native_credentials.write(_mac_target(target), secret)
+            return
         raise SecretError("Credential Manager is only available on Windows")
 
     def credman_delete(target: str) -> bool:
+        if IS_MACOS and not _allow_insecure():
+            from . import native_credentials
+            return native_credentials.delete(_mac_target(target))
         return False
 
 
@@ -244,7 +338,13 @@ def refresh_dpapi_secret(paths: "Paths", name: str, plaintext: bytes) -> Path:
     if name not in _REFRESHABLE_SECRETS:
         raise ValueError(f"unknown refreshable secret {name!r}; allowed: {sorted(_REFRESHABLE_SECRETS)}")
     dst = paths.secrets / f"{name}.dpapi"
+    if IS_MACOS and not _allow_insecure():
+        for retired in dst.parent.glob("*.keychain-retired"):
+            wipe_file(retired)
     blob = dpapi_protect(plaintext)
+    if IS_MACOS and _keychain_reference(blob):
+        _replace_keychain_file(dst, blob)
+        return dst
     staging = dst.with_suffix(".dpapi.new")
     staging.parent.mkdir(parents=True, exist_ok=True)
     staging.write_bytes(blob)

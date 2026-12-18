@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import os
+import sys
+import platform
 import shutil
 import tempfile
 import time
@@ -27,6 +30,7 @@ from .util import atomic_write_text, read_json, sha256_file, write_json
 
 COMPONENTS = ("wrapper-core", "execution-framework")
 PLATFORM_VERSION_FILE = "platform-version.txt"
+MACOS_MIN_WRAPPER_VERSION = "0.8.0"
 
 # Keys from the manifest's platform_overrides section that selfheal is allowed to write into platform.json.
 # Non-secret config only: no tokens, no keys, no credentials.
@@ -302,6 +306,7 @@ def apply_pending(paths: Paths) -> list[str]:
     pending = paths.root / "wrapper-core.pending"
     if pending.exists():
         ver = (pending / "VERSION").read_text(encoding="utf-8").strip() if (pending / "VERSION").exists() else "unknown"
+        require_native_wrapper(ver)
         _swap(pending, paths.wrapper_core)
         data = read_installed(paths)
         data["components"]["wrapper-core"] = ver
@@ -310,8 +315,52 @@ def apply_pending(paths: Paths) -> list[str]:
     return applied
 
 
+def runtime_platform():
+    machine = platform.machine().lower()
+    architecture = 'arm64' if machine in {'arm64', 'aarch64'} else 'x64' if machine in {'x86_64', 'amd64'} else machine
+    operating_system = 'macos' if sys.platform == 'darwin' else 'windows' if sys.platform == 'win32' else sys.platform
+    return operating_system + '-' + architecture
+
+
+def require_native_wrapper(version, platform_key=None):
+    if not (platform_key or runtime_platform()).startswith('macos-'):
+        return
+    try:
+        supported = versions.compare(version, MACOS_MIN_WRAPPER_VERSION) >= 0
+    except ValueError:
+        supported = False
+    if not supported:
+        raise HealError('macOS requires wrapper-core >= ' + MACOS_MIN_WRAPPER_VERSION + '; refusing unsupported native runtime downgrade')
+
+
+def component_artifact(name, record):
+    """Select a signed manifest's native artifact before any network or filesystem mutation.
+
+    Old framework archives contain Windows Node. They remain valid for legacy Windows
+    installations, but must never replace the native runtime installed on a Mac.
+    """
+    if name != 'execution-framework':
+        return record
+    key = runtime_platform()
+    variants = record.get('platform_artifacts')
+    if variants is not None:
+        if not isinstance(variants, dict) or key not in variants:
+            raise HealError('execution-framework has no artifact for ' + key)
+        selected = variants[key]
+        if (not isinstance(selected, dict) or not isinstance(selected.get('url'), str)
+                or not isinstance(selected.get('sha256'), str) or not re.fullmatch(r'[a-fA-F0-9]{64}', selected['sha256'])):
+            raise HealError('invalid execution-framework platform artifact for ' + key)
+        return selected
+    if key.startswith('macos-'):
+        raise HealError('execution-framework update has no native macOS artifact; retaining installed native runtime')
+    return record
+
+
 def install_component(paths: Paths, name: str, version: str, rec: dict, base: str, token: str | None) -> str:
+    if name == "wrapper-core":
+        require_native_wrapper(version)
     target = {"wrapper-core": paths.wrapper_core, "execution-framework": paths.framework}[name]
+    rec = component_artifact(name, rec)
     loc = resolve_location(rec["url"], base)
     if name == "wrapper-core":
         staging = paths.root / "wrapper-core.pending"
@@ -321,6 +370,13 @@ def install_component(paths: Paths, name: str, version: str, rec: dict, base: st
     staging = target.with_name(target.name + ".staging")
     download_and_stage(loc, rec["sha256"], staging, token, base)
     atomic_write_text(staging / "VERSION", version + "\n")
+    if runtime_platform().startswith('macos-'):
+        node = staging / 'node' / 'node'
+        if not node.is_file():
+            shutil.rmtree(staging, ignore_errors=True)
+            raise HealError('Native framework artifact is missing its Node executable')
+        node.chmod(0o755)
+        write_json(staging / 'platform.json', {'platform': runtime_platform()})
     _swap(staging, target)
     data = read_installed(paths)
     data["components"][name] = version
@@ -332,6 +388,15 @@ def install_automation(paths: Paths, name: str, version: str, rec: dict, base: s
     target = paths.automation_dir(name)
     staging = target.with_name(name + ".staging")
     download_and_stage(resolve_location(rec["url"], base), rec["sha256"], staging, token, base)
+    descriptor = miniyaml.load(staging / 'automation.yaml')
+    declared = descriptor.get('platforms') if isinstance(descriptor, dict) else None
+    native = runtime_platform().split('-', 1)[0]
+    if (declared is not None and (not isinstance(declared, list) or not declared or
+            not all(isinstance(p, str) and p in {'windows', 'macos'} for p in declared))) or (
+            native == 'macos' and (not declared or 'macos' not in declared)) or (
+            native == 'windows' and declared is not None and 'windows' not in declared):
+        shutil.rmtree(staging, ignore_errors=True)
+        raise HealError('Automation update does not declare support for ' + native + '; retaining installed payload')
     atomic_write_text(staging / "VERSION", version + "\n")
     target.parent.mkdir(parents=True, exist_ok=True)
     _swap(staging, target)
@@ -566,7 +631,9 @@ def _run(paths: Paths, cfg: dict, automation: str | None, res: HealResult) -> He
         res.errors.append("registry_url not configured")
         res.versions = _versions_snapshot(paths)
         return res
-    token = secrets.get_registry_token(paths)
+    # Local registries are filesystem-only; do not access a user credential vault
+    # (or trigger an OS permission prompt) for an operation that cannot use a token.
+    token = secrets.get_registry_token(paths) if _is_url(base) else None
     try:
         m, offline = fetch_manifest(paths, base, token, notes=res.errors, cfg=cfg)
     except HealError as exc:
@@ -582,6 +649,11 @@ def _run(paths: Paths, cfg: dict, automation: str | None, res: HealResult) -> He
         halt, reason = mf.paused(m, automation)
         if halt:
             res.halted, res.halt_reason = True, reason
+            res.versions = _versions_snapshot(paths)
+            return res
+        if not mf.target_version(mf.automation(m, automation) or {}, ring):
+            res.halted = True
+            res.halt_reason = 'automation is not released in ring ' + str(ring)
             res.versions = _versions_snapshot(paths)
             return res
 
@@ -678,7 +750,7 @@ def _run(paths: Paths, cfg: dict, automation: str | None, res: HealResult) -> He
 
         # event triggers addressed to this automation
         if _wants_triggers(entry):
-            res.triggers = pending_triggers(paths, base, token, automation)
+            res.triggers = pending_triggers(paths, base, token, automation, manifest=m)
 
     res.versions = _versions_snapshot(paths)
     return res
@@ -727,7 +799,7 @@ def _signed_extra_sha(paths: Paths, name: str, keys: list) -> str | None:
     return v.extras.get(name)
 
 
-def pending_triggers(paths: Paths, base: str, token: str | None, automation: str) -> list[dict]:
+def pending_triggers(paths: Paths, base: str, token: str | None, automation: str, manifest: dict | None = None) -> list[dict]:
     log = get_logger(paths)
     try:
         raw = fetch_bytes(resolve_location("triggers.json", base), token, retries=1, trusted_base=base)
@@ -750,8 +822,37 @@ def pending_triggers(paths: Paths, base: str, token: str | None, automation: str
     except ValueError:
         return []
     consumed = set(read_json(paths.consumed_triggers, []) or [])
-    items = doc.get("triggers", doc) if isinstance(doc, (dict, list)) else []
-    return [t for t in items if isinstance(t, dict) and t.get("automation") == automation and t.get("id") not in consumed]
+    items = doc.get("triggers", []) if isinstance(doc, dict) else doc if isinstance(doc, list) else []
+    items = items if isinstance(items, list) else []
+    ring = platform_config(paths).get("ring")
+    def eligible(t):
+        if (not isinstance(t, dict) or t.get('automation') != automation
+                or not isinstance(t.get('id'), str) or len(t['id']) > 128 or t['id'] in consumed):
+            return False
+        if t.get('ring') and t.get('ring') != ring:
+            return False
+        if 'pipeline' not in t:
+            return True  # legacy automation triggers remain supported
+        if not isinstance(t.get('pipeline'), str):
+            return False
+        definitions = (manifest or {}).get('pipelines') or {}
+        if not isinstance(definitions, dict):
+            return False
+        definition = definitions.get(t['pipeline'])
+        if not isinstance(definition, dict) or definition.get('model') != 'event-chain' or definition.get('enabled') is not True:
+            return False
+        expected = hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        step = t.get('pipeline_step')
+        steps = definition.get('steps') or []
+        if not isinstance(steps, list):
+            return False
+        if (t.get('pipeline_digest') != expected or type(step) is not int or not 0 <= step < len(steps)
+                or not isinstance(t.get('pipeline_run'), str) or not re.fullmatch(r'[0-9a-f]{32}', t['pipeline_run'])):
+            return False
+        entry = steps[step]
+        return (isinstance(entry, dict) and entry.get('automation') == automation
+                and entry.get('slot') == t.get('slot') and entry.get('ring') == ring and t.get('ring') == ring)
+    return [t for t in items if eligible(t)]
 
 
 def consume_trigger(paths: Paths, trigger_id: str) -> None:

@@ -218,3 +218,34 @@ def test_main_default_project_yaml_name(tmp_path, monkeypatch):
     result = sc.main(["--out", str(out), "--no-verify"])
     assert result == 0
     assert (out / "main.py").exists()
+
+
+def test_generated_descriptor_preserves_version_and_timeout(tmp_path):
+    from wrapper_core import miniyaml
+    proj = sc.load_project(write_project(tmp_path, version='2.4.1', timeout_s=92))
+    out = tmp_path / 'output'
+    sc.scaffold(proj, out)
+    desc = miniyaml.load(out / 'automation.yaml')
+    assert desc['version'] == '2.4.1'
+    assert desc['timeout_s'] == 92
+
+
+@pytest.mark.parametrize('timeout', [0, -1, 86401])
+def test_reject_unbounded_timeout(tmp_path, timeout):
+    with pytest.raises(sc.ProjectError, match='timeout_s'):
+        sc.load_project(write_project(tmp_path, timeout_s=timeout))
+
+
+def test_node_starter_runs_with_real_framework(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    if not shutil.which('node'):
+        pytest.skip('Node unavailable')
+    proj = sc.load_project(write_project(tmp_path, runtime='node', version='1.2.3', timeout_s=90))
+    out = tmp_path / 'node'
+    sc.scaffold(proj, out)
+    framework = Path(__file__).resolve().parents[2] / 'components' / 'execution-framework'
+    env = dict(os.environ, AUTOMAGIX_FRAMEWORK_DIR=str(framework), AUTOMAGIX_HOME=str(tmp_path / 'home'))
+    proc = subprocess.run(['node', str(out / 'main.js')], env=env, capture_output=True, text=True, timeout=10)
+    assert proc.returncode == 0, proc.stderr

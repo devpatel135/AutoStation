@@ -68,7 +68,10 @@ class Machine:
         os.environ.update(self.env)
         try:
             runctx.set_current(None)
-            return run_automation(automation, slot, paths=Paths().ensure(), **kw)
+            # This walkthrough simulates Windows VDI; it never downloads/runs a native browser.
+            from unittest.mock import patch
+            with patch("wrapper_core.selfheal.runtime_platform", return_value="windows-x64"):
+                return run_automation(automation, slot, paths=Paths().ensure(), **kw)
         finally:
             runctx.set_current(None)
             for k, v in saved.items():

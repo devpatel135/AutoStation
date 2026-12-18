@@ -13,7 +13,7 @@ the enterprise option if you later move the control plane to GitLab; the manifes
 
  push to main
    ├─▶ release ──▶ tests ─▶ build_registry.py ─▶ NEW immutable zips ─▶ branch `registry-artifacts` (append-only)
-   │                              └────▶ manifest (all rings follow main) ─▶ committed to main [skip ci]
+   │                              └────▶ manifest (new releases enter dev) ─▶ committed to main [skip ci]
    ├─▶ installers ──▶ NSIS installer (bundled Python, Node + Playwright, MinGit) ─▶ smoke: silent install, real headless-Edge run, uninstall
    │                              └────▶ attestation, SBOM, release notes ─▶ Release `installers-latest` (<automation>-setup.exe + .sha256)
    └─▶ site ──▶ registry (signed when REGISTRY_SIGNING_SEED exists) + live logs ─▶ dashboards ─▶ GitHub Pages
@@ -34,7 +34,7 @@ the enterprise option if you later move the control plane to GitLab; the manifes
 |---|---|---|---|
 | `ci.yml` | push to main, pull request | `hygiene` (tools/check_workflows.py with a real YAML parser, tools/pin_actions.py --check, tools/check_secrets.py, py3.9 syntax), every Python suite (3.9/3.12, Windows+Linux), Node syntax + tests, end-to-end walkthrough | nothing |
 | `pr.yml` | pull request | Path labels (`area:*`, `registry-change`, `security-sensitive`), a `size:*` label and one sticky comment (promotion checklist, risk notes). Reads changed files through the API, never runs PR code; labelling is skipped on fork PRs | `GITHUB_TOKEN` |
-| `release.yml` | push to `main` touching `components/**`, manual | Tests, `tools/build_registry.py` (immutability enforced), appends new zips to `registry-artifacts`, auto-promotes the new versions to every ring and commits the manifest to `main` | `contents: write` |
+| `release.yml` | push to `main` touching `components/**`, manual | Tests, `tools/build_registry.py` (immutability enforced), appends new zips to `registry-artifacts`, places new versions in dev; pilot and broad require explicit promotion and commits the manifest to `main` | `contents: write` |
 | `installer-dev.yml` (`installers`) | push to builder/wrapper-core/automation paths, manual | Builds the NSIS installer on Windows, smoke-tests install/run/uninstall, writes the SBOM (`autostation-sbom.cdx.json`) and release notes (`tools/release_notes.py`), attests build provenance, publishes to the rolling `installers-latest` release | `contents: write`, `id-token: write`, `attestations: write`; `LOGGING_TOKEN` makes it a connected build; `AUTOSTATION_REGISTRY_PUBKEY` pins the signing key |
 | `site.yml` | push to `main`, every 30 min, after `release`/`installers`, manual | Builds registry + site (signs the manifest when `REGISTRY_SIGNING_SEED` exists), ingests the live logs, checks links, deploys to Pages | Pages source = GitHub Actions |
 | `health.yml` | every 30 min, manual | Fetches the live logs, recomputes the fleet signals and keeps `ops-signal` issues in sync (see the operator guide below). Does nothing, and closes nothing, without live data | `LOGGING_TOKEN`; `issues: write` |
@@ -96,7 +96,7 @@ To silence a noisy signal permanently, fix its cause (or pause the automation); 
 * **Packages are immutable.** `tools/build_registry.py` zips every component/automation deterministically and compares *content* with what is already
   on the `registry-artifacts` branch. New version -> appended. Same version, different content -> the run **fails** ("bump the version"). The branch is
   append-only: the workflow refuses to commit a modified or deleted file, and a repository ruleset forbids deleting or force-pushing it.
-* **`manifest.yaml` is the source of truth** (`components/automation-registry/manifest.yaml`). `release` auto-promotes a new version to every ring and commits the
+* **`manifest.yaml` is the source of truth** (`components/automation-registry/manifest.yaml`). `release` auto-promotes a new version to dev and commits the
   manifest to `main` (continuous delivery for a small fleet). **Pause, resume, rollback and decommission** stay deliberate: `ops-action` opens a pull request you approve.
 * **`framework` and `node_modules`.** The framework bundle (Node + playwright-core) is built in CI by `tools/build_framework_bundle.py`; the pinned versions are listed
   in the SBOM.
@@ -114,7 +114,7 @@ so there is one publisher of `installers-latest`.
 
 | You want to... | Do this | What happens |
 |---|---|---|
-| Release a new version | Merge your change to `main` with a bumped `version` | `release` publishes the zip, promotes it to every ring and commits the manifest; machines pick it up on their next run |
+| Release a new version | Merge your change to `main` with a bumped `version` | `release` publishes the zip, promotes it to dev and commits the manifest; machines pick it up on their next run |
 | Promote or move a ring | Admin panel -> *Promote* -> run `ops-action` (or `gh workflow run ops-action.yml -f action=promote -f target=<name> -f params='{"to":"pilot"}'`) | A PR `ops/promote-...` edits the manifest; the checklist in the PR template applies; approve + merge |
 | Stop one automation | `ops-action` *pause* with a reason | PR `ops/pause-...`; once merged and the site republishes, every machine halts it at its next run |
 | Stop everything (incident) | `ops-action` *fleet-pause*, optionally *emergency* | Same PR path; with `AUTOSTATION_EMERGENCY_PAUSE_USERS` the bot may merge it for a listed user (review afterwards) |
@@ -171,3 +171,9 @@ installed machines is advisory: the credential ships inside the installer, so no
 
 
 > Scheduled runs (`site` every 30 minutes, `health` every 30 minutes, `canary` daily) are best-effort on GitHub: they can start several minutes late or be skipped under load. Every push to `main` also rebuilds the site, so a push is the quickest way to refresh the dashboards after new telemetry arrives.
+
+## Per-automation macOS candidate installers
+
+The existing `installer-dev.yml` workflow retains its Windows NSIS build and adds native `macos-latest` jobs for explicitly macOS-capable automations discovered under `components/automations`. `workflow_dispatch.automation` selects an existing automation name; leaving it blank retains the current Windows certification build and discovers all Mac-capable payloads. The Mac job skips with an explicit notice unless that payload declares macOS support. It prepares native Node plus lockfile-pinned Playwright, builds `<automation>-<version>-macos-<arch>.dmg`, checks bundled imports/payload integrity with `--self-test` without registering schedules, and uploads the candidate alongside existing Windows assets to `installers-latest` on main pushes. Old Mac assets and assets belonging to other automations are retained when a build is unsupported/skipped. Windows and Mac jobs use unique per-automation artifact names.
+
+Mac candidate sidecars always start `verified: false`; the build smoke is not a real installation or business-automation qualification. Production signing/notarization and per-automation native acceptance are required before reviewed `automations.<name>.installers.macos.<arch>` metadata enables the Mac option. The default certification automation is not silently declared Mac-compatible. See [the Mac builder guide](../components/automation-builder/macos/README.md). The Install tab keeps the existing theme and now offers OS choices on each automation, with existing Windows URLs retained.

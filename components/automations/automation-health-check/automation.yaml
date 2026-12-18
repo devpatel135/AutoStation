@@ -1,0 +1,16 @@
+name: automation-health-check
+version: 0.1.0
+runtime: python
+entrypoint: main.py
+platforms: [windows, macos]
+args: []
+requires: {wrapper_core: ">=0.1.0,<1.0.0"}
+timeout_s: 60
+schedule:
+  timezone: UTC
+  slots:
+    - {id: daily, type: daily, time: "09:00", params: {}}
+error_handling: {max_retries: 0}
+data_classification: internal
+llm_allowed_classification: internal
+notify_on_complete: false

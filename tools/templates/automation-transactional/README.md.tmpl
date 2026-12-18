@@ -32,3 +32,23 @@ python -m pytest
 
 Replace `fetch_source_items()` and `process_transaction()`; everything else is the framework. Queue API:
 `wrapper_core.activities.queue` (`open`, `add`, `next`, `succeed`, `fail_business`, `fail_system`, `needs_review`, `counts`) - see `docs/ACTIVITIES.md`.
+
+## GitHub validation and reviewed release
+
+The generated `.github/workflows/automation.yml` tests pull requests with read-only
+permissions and no deployment secrets. A push to protected main tests and uploads
+a package as a CI artifact; it does not publish, register or promote an automation.
+The existing GitLab template remains available for teams using that provider.
+
+Configure protected repository variables `AUTOSTATION_PLATFORM_REPOSITORY` and
+`AUTOSTATION_PLATFORM_REF` to your reviewed platform repository and a reviewed
+commit SHA or protected release ref. Defaults target devpatel135/AutoStation main.
+Restrict who can change these variables and review platform updates.
+
+For the current monorepo release flow, place this project under
+`components/automations/$name` in your existing AutoStation checkout, create a
+branch and open a pull request. The platform's existing main release pipeline
+packages the payload into dev; use the existing registry reviewed promotion
+controls for pilot and broad. Complete manifest-entry.yaml ownership/catalog
+metadata and validate the payload on its advertised operating systems before
+promotion. The separate-repository CI artifact alone is not a deployed release.

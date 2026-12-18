@@ -101,10 +101,59 @@ def build_catalog_json(m: dict, cfg: SiteConfig, shas: dict[str, str | None]) ->
             continue
         e = e or {}
         autos[name] = {"status": e.get("status", "active"), "paused_reason": e.get("paused_reason") or "", "rings": e.get("rings") or {},
-                       "installer": {"url": cfg.installer_url(name), "sha256": _sha_or_none(shas.get(name))},
+                       "installer": {"url": cfg.installer_url(name) if e.get("versions") and e.get("rings") and "windows" in (e.get("platforms") or ["windows"]) else None, "sha256": _sha_or_none(shas.get(name))},
                        "package_sha256": {v: (r or {}).get("sha256") for v, r in (e.get("versions") or {}).items()}}
     return {"schema_version": 1, "generated_at": cfg.built_at, "registry_url": cfg.registry_url, "automations": autos}
 
+
+
+def desktop_install_menu(records: list | None = None, *, windows_fallback: str | None = None, title: str = "AutoStation") -> str:
+    """Per-automation OS picker; qualified metadata enables native download links.
+
+    Records come from automations.<name>.installers.<os>.<arch>. Missing targets
+    stay visible without speculative URLs. The explicit legacy Windows fallback
+    preserves the existing release download and labels its development trust level.
+    """
+    logos = {
+        "windows": '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M2 4l9-1v8H2zm11-1l9-1v9h-9zM2 13h9v8l-9-1zm11 0h9v9l-9-1z"/></svg>',
+        "macos": '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path fill="currentColor" d="M16 2c0 2-1 4-3 4-1-2 1-4 3-4zM12 7c2 0 3-2 6 0l2 2c-4 2-3 6 0 7-1 3-3 6-5 5l-3-1-3 1c-3 0-6-6-6-9 0-5 5-7 9-5z"/></svg>',
+    }
+    groups = []
+    for os_name, label in (("windows", "Windows"), ("macos", "macOS")):
+        links = []
+        for r in records or []:
+            if not isinstance(r, dict) or r.get("os") != os_name:
+                continue
+            url = str(r.get("url", ""))
+            from urllib.parse import urlsplit
+            parsed = urlsplit(url)
+            if (r.get("verified") is not True or r.get("signed") is not True or
+                    not _sha_or_none(r.get("sha256")) or r.get("arch") not in ("arm64", "x64", "universal") or
+                    parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or
+                    any(ord(c) < 33 for c in url)):
+                continue
+            links.append(f'<li><a href="{esc(url)}">{esc(label)} {esc(r["arch"])} — {esc(r.get("version", ""))}</a>'
+                         f'<small> SHA-256: {esc(r["sha256"])}</small></li>')
+        if os_name == 'windows' and not links and windows_fallback:
+            links.append(f'<li><a href="{esc(windows_fallback)}">Download Windows installer (.exe; development build, may be unsigned)</a></li>')
+        groups.append(f'<li>{logos[os_name]} <strong>{label}</strong><ul>' +
+                      ("".join(links) or '<li>Installer awaiting native qualification</li>') + '</ul></li>')
+    return (f'<section aria-label="Install {esc(title)}"><h3>{esc(title)}</h3>'
+            f'<details class="desktop-install"><summary class="btn primary big">Install {esc(title)} ▾</summary>'
+            '<ul>' + "".join(groups) + '</ul></details>'
+            '<p>Choose your operating system and processor. Windows-only automations require a Windows worker.</p></section>')
+
+
+def automation_install_menu(name: str, entry: dict, cfg: SiteConfig) -> str:
+    records = []
+    for os_name, architectures in (entry.get('installers') or {}).items():
+        if not isinstance(architectures, dict):
+            continue
+        for arch, record in architectures.items():
+            if isinstance(record, dict):
+                records.append({**record, 'os': os_name, 'arch': arch})
+    legacy = cfg.installer_url(name) if entry.get("versions") and entry.get("rings") and "windows" in (entry.get("platforms") or ["windows"]) else None
+    return desktop_install_menu(records, windows_fallback=legacy, title=name)
 
 def build_install_center(out: Path, m: dict, cfg: SiteConfig, *, runbooks_md: str = "", runtimes: dict | None = None,
                          shas: dict[str, str | None] | None = None) -> dict:
@@ -130,7 +179,7 @@ def build_install_center(out: Path, m: dict, cfg: SiteConfig, *, runbooks_md: st
         v = (e.get("rings") or {}).get(dr)
         sha = _sha_or_none(shas.get(name))
         rv = e.get("rings") or {}
-        dl = (f'<a class="btn primary" href="{esc(cfg.installer_url(name))}">Download installer</a>' if v and e.get("status") != "paused"
+        dl = (automation_install_menu(name, e, cfg) if v and e.get("status") != "paused"
               else '<span class="btn disabled">Not available</span>')
         ring_pills = " ".join(pill(f"{r} {rv.get(r) or '-'}", "info" if rv.get(r) else "") for r in order)
         sha_txt = ("SHA-256 " + esc(sha[:16]) + "...") if sha else "SHA-256: see the release page"
@@ -144,8 +193,8 @@ def build_install_center(out: Path, m: dict, cfg: SiteConfig, *, runbooks_md: st
     intro = f"""
 <div class="crumbs"><a href="../index.html">Home</a> / Install</div>
 <h1>Install an automation</h1>
-<p>Everything installs <strong>for your own Windows account only</strong> - no administrator rights, no services, no drivers. The installer fetches
-what is missing, registers the schedule, and keeps itself up to date from the registry.</p>
+
+<p>Choose the installer for a supported operating system on each automation. Existing Windows downloads remain available; macOS downloads appear only after native signing and qualification. Updates and scheduling use the existing automation runtime.</p>
 <h2>Before you start</h2>
 <div class="two">
 <div class="panel"><h3>You need</h3><ul style="margin-left:1.2rem"><li>Windows 10 or 11 (x64) - a normal VDI session is fine</li><li>Nothing else: the installer is self-contained (own Python, bundled automation)</li>
@@ -163,7 +212,7 @@ for you. Download it, read it, then run: <code>.\\bootstrap.ps1 -Automation &lt;
 <a href="catalog.json">catalog.json</a> for scripting.</p>
 """
     write(out, "install/index.html", layout("Install center", intro, cfg=cfg, depth=1, active="install",
-                                            description="Install AUTOSTATION automations for your own Windows account - no admin rights."))
+                                            description="Install AUTOSTATION automations for their supported operating systems."))
     pages.append("install/index.html")
 
     ops_rows = parse_md_table(runbooks_md, "Failure triage")
@@ -234,7 +283,8 @@ for you. Download it, read it, then run: <code>.\\bootstrap.ps1 -Automation &lt;
 <div class="panel accent">
   <div class="controls"><label for="ring-select" class="mono">Your ring</label><select id="ring-select">{ring_opts}</select>
   <span class="mono">version for that ring: <strong data-ring-ver="1" {ring_ver_attrs}>{esc(rings.get(dr) or "-")}</strong></span></div>
-  <p><a class="btn primary" href="{esc(installer)}" id="dl-{esc(name)}">Download {esc(fname)}</a></p>
+  {automation_install_menu(name, e, cfg)}
+  <h3>Windows installation and verification</h3>
   {sha_line}
   <ol class="steps" style="margin-top:1rem">
     <li><div><strong>Download</strong> the installer with the button above (a GitHub Release asset).</div></li>

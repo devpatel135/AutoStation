@@ -26,6 +26,9 @@ on:
       - ".github/workflows/installer-dev.yml"
   workflow_dispatch:
     inputs:
+      automation:
+        description: Optional existing automation name (blank retains Windows default and discovers Mac-capable automations)
+        default: ""
       ring:
         description: Default ring baked into the installer
         default: broad
@@ -34,12 +37,48 @@ permissions:
   contents: read
 
 env:
-  AUTOMATION: automation-certification-site
+  AUTOMATION: ${{ inputs.automation || 'automation-certification-site' }}
   # Pinned: the installer bundles this interpreter, so it is verified byte-for-byte (python.org publishes no signature for embed zips).
   PY_EMBED_URL: https://www.python.org/ftp/python/3.12.7/python-3.12.7-embed-amd64.zip
   PY_EMBED_SHA256: 0d57bb6cb078b74d23dbfe91f77d6780d45bed328911609f1f7ee2ba1606bf44
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.matrix.outputs.macos }}
+      has_macos: ${{ steps.matrix.outputs.has_macos }}
+    env:
+      SELECTED_AUTOMATION: ${{ inputs.automation }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Discover explicitly macOS-capable automations
+        id: matrix
+        shell: bash
+        run: |
+          python - <<'PYMAC'
+          import json,os,re,sys
+          from pathlib import Path
+          sys.path.insert(0,'components/wrapper-core')
+          from wrapper_core import miniyaml
+          selected=os.environ.get('SELECTED_AUTOMATION','')
+          if selected and not re.fullmatch(r'automation-[a-z0-9]+(?:-[a-z0-9]+)*',selected): raise SystemExit('invalid selected automation')
+          names=[]
+          for descriptor in sorted(Path('components/automations').glob('*/automation.yaml')):
+              name=descriptor.parent.name
+              if selected and name != selected: continue
+              if 'macos' in miniyaml.load(descriptor).get('platforms',[]): names.append(name)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('macos='+json.dumps({'automation':names},separators=(',',':'))+'\n')
+              output.write('has_macos='+str(bool(names)).lower()+'\n')
+          if not names: print('::notice::No selected automation explicitly supports macOS; existing Mac release assets will be retained')
+          PYMAC
   build:
     runs-on: windows-latest
     environment: production
@@ -61,6 +100,10 @@ jobs:
         with:
           node-version: 20
       - run: python -m pip install jinja2 pytest pydantic
+      - name: Validate automation selection
+        shell: bash
+        run: |
+          python -c "import os,re; name=os.environ['AUTOMATION']; assert re.fullmatch(r'automation-[a-z0-9]+(?:-[a-z0-9]+)*',name), 'invalid automation name'"
       - name: Install NSIS
         run: choco install nsis -y --no-progress
       - name: Bundle Node + playwright-core into the execution-framework
@@ -115,7 +158,7 @@ jobs:
           Get-ChildItem release | Select-Object Name, Length | Format-Table -AutoSize
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: installer
+          name: installer-windows-${{ env.AUTOMATION }}
           path: release/*
       - name: Smoke - silent per-user install (everything is bundled; nothing else installed)
         shell: pwsh
@@ -147,6 +190,7 @@ jobs:
           Write-Host 'install OK'
           exit 0
       - name: Smoke - a real run of the installed automation (bundled Node + Playwright + Edge) against a local demo page
+        if: ${{ env.AUTOMATION == 'automation-certification-site' }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -191,6 +235,20 @@ jobs:
           if ($rec.result.state -ne 'account_selected') { throw "expected the account tile to be clicked, got state '$($rec.result.state)'" }
           Write-Host 'browser automation OK: the account tile was clicked and the run stopped'
           exit 0
+      - name: Smoke - portable health-check automation
+        if: ${{ env.AUTOMATION == 'automation-health-check' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $home_ = Join-Path $env:LOCALAPPDATA 'AUTOMAGIX'
+          $env:AUTOMAGIX_HOME = $home_
+          $env:PYTHONPATH = Join-Path $home_ 'wrapper-core'
+          $env:AUTOMAGIX_LOG_TRANSPORT = 'dir'
+          $env:AUTOMAGIX_LOG_REMOTE = Join-Path $home_ 'smoke-logs'
+          $env:AUTOMAGIX_NO_TOAST = '1'
+          $env:AUTOMAGIX_NO_REMEDIATION = '1'
+          & (Join-Path $home_ 'python\python.exe') -m wrapper_core run $env:AUTOMATION --slot daily
+          if ($LASTEXITCODE -ne 0) { throw 'portable health-check run failed' }
       - name: Smoke - uninstall removes everything it installed
         shell: pwsh
         run: |
@@ -211,10 +269,103 @@ jobs:
           Write-Host 'uninstall OK'
           exit 0
 
+
+  macos:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.has_macos == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.macos) }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    env:
+      AUTOMATION: ${{ matrix.automation }}
+      INPUT_RING: ${{ inputs.ring }}
+      REGISTRY_PUBKEY: ${{ vars.AUTOSTATION_REGISTRY_PUBKEY }}
+      PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/registry/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Check explicit macOS compatibility
+        id: compatible
+        shell: bash
+        run: |
+          python - <<'PYMAC'
+          import os,re,sys
+          from pathlib import Path
+          sys.path.insert(0,'components/wrapper-core')
+          from wrapper_core import miniyaml
+          name=os.environ['AUTOMATION']
+          if not re.fullmatch(r'automation-[a-z0-9]+(?:-[a-z0-9]+)*',name): raise SystemExit('invalid automation name')
+          descriptor=miniyaml.load(Path('components/automations')/name/'automation.yaml')
+          supported='macos' in descriptor.get('platforms',[])
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('supported='+str(supported).lower()+'\n')
+          if not supported: print('::notice::Automation has not declared macOS support; no Mac installer will be published')
+          PYMAC
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.compatible.outputs.supported == 'true' }}
+        with:
+          node-version: 20
+      - name: Install native build dependencies
+        if: ${{ steps.compatible.outputs.supported == 'true' }}
+        run: python -m pip install -r components/automation-builder/requirements-build.txt -e 'components/wrapper-core[native]'
+      - name: Prepare pinned native framework and per-automation config
+        if: ${{ steps.compatible.outputs.supported == 'true' }}
+        shell: bash
+        run: |
+          cd components/execution-framework
+          npm ci --omit=dev --ignore-scripts
+          cd ../..
+          python - <<'PYMAC'
+          import json,os,shutil,sys
+          from pathlib import Path
+          sys.path[:0]=['tools','components/wrapper-core','components/automation-builder/scripts']
+          import native_bundle
+          from wrapper_core import miniyaml
+          import package
+          root=Path.cwd(); fw=root/'components/execution-framework'; node=fw/'node'; node.mkdir(exist_ok=True)
+          shutil.copy2(Path(shutil.which('node')).resolve(),node/'node'); (node/'node').chmod(0o755)
+          shutil.rmtree(fw/'node_modules/.bin',ignore_errors=True)
+          ring=os.environ.get('INPUT_RING') or 'dev'
+          if ring not in {'dev','pilot','broad'}: raise SystemExit('invalid ring')
+          name=os.environ['AUTOMATION']; payload=root/'components/automations'/name
+          version=str(miniyaml.load(payload/'automation.yaml')['version'])
+          wrapper=root/'components/wrapper-core'; wrapper_version=(wrapper/'VERSION').read_text().strip()
+          out=root/'build/mac-packages'; out.mkdir(parents=True,exist_ok=True)
+          package.write_zip(out/'wrapper.zip',[(name,data.read_bytes()) for name,data in package.iter_files(wrapper)])
+          package.write_zip(out/'payload.zip',[(name,data.read_bytes()) for name,data in package.iter_files(payload)])
+          config={'automation':name,'version':version,'ring':ring,'registry_url':os.environ['PAGES_URL'],'log_remote':'local',
+              'registry_pubkeys':os.environ.get('REGISTRY_PUBKEY',''),'wrapper_core_zip':str(out/'wrapper.zip'),'automation_zip':str(out/'payload.zip')}
+          (out/'config.json').write_text(json.dumps(config))
+          with open(os.environ['GITHUB_ENV'],'a') as env: env.write('MAC_FRAMEWORK_SHA256='+native_bundle.framework_tree_digest(fw)+'\n')
+          PYMAC
+      - name: Build this automation macOS candidate installer
+        if: ${{ steps.compatible.outputs.supported == 'true' }}
+        shell: bash
+        run: |
+          python components/automation-builder/scripts/build_macos_installer.py --config build/mac-packages/config.json --out build/macos --framework-dir components/execution-framework --framework-sha256 "$MAC_FRAMEWORK_SHA256"
+      - name: Smoke test bundled payload and native imports without installing schedules
+        if: ${{ steps.compatible.outputs.supported == 'true' }}
+        shell: bash
+        run: |
+          "build/macos/app/$AUTOMATION.app/Contents/MacOS/$AUTOMATION" --self-test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ steps.compatible.outputs.supported == 'true' }}
+        with:
+          name: installer-macos-${{ matrix.automation }}
+          path: |
+            build/macos/*.dmg
+            build/macos/*.dmg.sha256
+            build/macos/*.dmg.json
+
   publish:
     # Rolling pre-release that every Download button links to; stale assets (removed automations) are deleted.
-    needs: build
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [build, macos]
+    if: ${{ always() && needs.build.result == 'success' && (needs.macos.result == 'success' || needs.macos.result == 'skipped') && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -229,7 +380,8 @@ jobs:
       - name: Download the built installer (after checkout, because checkout cleans untracked files)
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: installer
+          pattern: installer*
+          merge-multiple: true
           path: dist
       - name: Software bill of materials (CycloneDX) and release notes
         env:
@@ -247,6 +399,7 @@ jobs:
         with:
           subject-path: |
             dist/*.exe
+            dist/*.dmg
             dist/autostation-sbom.cdx.json
       - name: Publish to the rolling release
         env:
@@ -264,6 +417,9 @@ jobs:
           for f in $(ls dist | grep -v -E -- "-[0-9]+[.][0-9]+[.][0-9]+|^${AUTOMATION}-setup[.]exe"); do gh release upload installers-latest "dist/$f" --clobber; done
           KEEP=$(ls dist | tr '\n' ' ')
           for a in $(gh release view installers-latest --json assets --jq '.assets[].name'); do
+            case "$a" in *-macos-*.dmg|*-macos-*.dmg.sha256|*-macos-*.dmg.json) continue ;; esac
+            # A selected Windows build owns only its automation's assets.
+            case "$a" in automation-*) case "$a" in "${AUTOMATION}-"*) ;; *) continue ;; esac ;; esac
             case " $KEEP " in *" $a "*) ;; *) echo "deleting stale asset $a"; gh release delete-asset installers-latest "$a" -y ;; esac
           done
           gh release view installers-latest --json assets --jq '.assets[].name'

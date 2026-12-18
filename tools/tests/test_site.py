@@ -426,6 +426,7 @@ def test_dashboards_load_no_fonts_or_anything_else_from_outside(demo_site):
 def test_unsafe_automation_names_get_no_install_page_catalog_entry_or_command(tmp_path, repo_manifest):
     m = miniyaml.loads(repo_manifest.read_text(encoding="utf-8"))
     good = m["automations"]["automation-certification-site"]
+    expected_safe_names = set(m["automations"])
     for evil in ('x"><img src=x onerror=alert(1)>', "bad name; calc", "../evil", "$(whoami)"):
         m["automations"][evil] = json.loads(json.dumps(good))
     cfg = build_site.SiteConfig()
@@ -435,7 +436,7 @@ def test_unsafe_automation_names_get_no_install_page_catalog_entry_or_command(tm
     assert "automation-certification-site.html" in names
     assert not [n for n in names if any(bad in n for bad in ("img", "calc", "evil", "whoami", " "))]
     cat = json.loads((out / "install" / "catalog.json").read_text(encoding="utf-8"))
-    assert list(cat["automations"]) == ["automation-certification-site"]
+    assert set(cat["automations"]) == expected_safe_names
     assert len([n for n in cfg.notes if "not a plain name" in n]) == 4
     blob = "".join(p.read_text(encoding="utf-8") for p in (out / "install").glob("*.html"))
     assert "<img src=x" not in blob and "calc" not in blob and "whoami" not in blob

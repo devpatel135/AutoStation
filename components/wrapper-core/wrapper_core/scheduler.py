@@ -23,6 +23,7 @@ from .paths import Paths, check_name, get_logger
 from .util import atomic_write_text, read_json, write_json
 
 IS_WINDOWS = sys.platform == "win32"
+IS_MACOS = sys.platform == "darwin"
 TASK_FOLDER = "AUTOMAGIX"
 HEARTBEAT_TASK = f"{TASK_FOLDER}\\heartbeat"
 HEARTBEAT_INTERVAL_H = 4  # fire every 4 hours independent of any automation run
@@ -190,6 +191,12 @@ def default_runner(args: list[str], input_text: str | None = None) -> subprocess
 
 
 class Scheduler:
+    def __new__(cls, *args, **kwargs):
+        if cls is Scheduler and IS_MACOS:
+            from .macos import MacScheduler
+            return MacScheduler(*args, **kwargs)
+        return super().__new__(cls)
+
     def __init__(self, paths: Paths | None = None, runner: Callable | None = None, python_exe: str | None = None):
         self.paths = paths or Paths()
         self.runner = runner or default_runner

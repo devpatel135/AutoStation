@@ -13,6 +13,8 @@ Ids are stable hashes, so recomputing is idempotent. Chains are depth-limited to
 from __future__ import annotations
 
 import json
+import hashlib
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -36,6 +38,34 @@ def _safe_params(params) -> bool:
 def _entry(automation, slot, params, now, source, depth, **extra) -> dict:
     return {"id": None, "automation": automation, "slot": slot, "params": params or {}, "created_at": iso(now),
             "source": source, "depth": depth, **extra}
+
+
+def _pipeline_definition(manifest, name):
+    if (manifest.get('fleet') or {}).get('paused'):
+        return None
+    definition = (manifest.get('pipelines') or {}).get(name)
+    if not isinstance(definition, dict) or definition.get('model') != 'event-chain' or definition.get('enabled') is not True:
+        return None
+    steps = definition.get('steps')
+    if not isinstance(steps, list) or not 2 <= len(steps) <= 4 or not all(isinstance(s, dict) for s in steps):
+        return None
+    if len({s.get('automation') for s in steps}) != len(steps):
+        return None
+    rings = {s.get('ring') for s in steps}
+    if len(rings) != 1 or not rings <= {'dev', 'pilot', 'broad'}:
+        return None
+    for step in steps:
+        entry = (manifest.get('automations') or {}).get(step.get('automation')) or {}
+        poll = [s.get('id') for s in (entry.get('schedule') or {}).get('slots', []) if isinstance(s, dict) and s.get('type') == 'poll']
+        if entry.get('status') != 'active' or not (entry.get('rings') or {}).get(step.get('ring')) or step.get('slot') not in poll or not _safe_params(step.get('params', {})):
+            return None
+        if step.get('on_status', 'success') not in {'success', 'failed', 'partial', 'any'}:
+            return None
+    return definition
+
+
+def _pipeline_digest(definition):
+    return hashlib.sha256(json.dumps(definition, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
 def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, now: datetime,
@@ -62,6 +92,30 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
         if analytics._end(run) < window_start or run["status"] in ("halted_paused", "skipped_maintenance"):
             return
         depth = depth_of(run) + 1
+        # Named chains require explicit operator lineage. Ordinary runs never start a pipeline.
+        parent = by_id.get(run.get('trigger_id')) or {}
+        pipeline_name = run.get('pipeline')
+        if pipeline_name and parent.get('pipeline') == pipeline_name:
+            definition = _pipeline_definition(manifest, pipeline_name)
+            step_index = run.get('pipeline_step')
+            lineage = ('pipeline', 'pipeline_run', 'pipeline_step', 'pipeline_digest')
+            if (definition and type(step_index) is int and 0 <= step_index < len(definition['steps'])
+                    and all(run.get(k) == parent.get(k) for k in lineage)
+                    and isinstance(run.get('pipeline_run'), str) and re.fullmatch(r'[0-9a-f]{32}', run['pipeline_run'])
+                    and run.get('pipeline_digest') == _pipeline_digest(definition)
+                    and now - RETENTION <= parse_iso(parent.get('created_at')) <= now + timedelta(minutes=5)):
+                steps = definition['steps']
+                current = steps[step_index]
+                if (run.get('automation') == current['automation'] and run.get('slot') == current['slot']
+                        and run.get('ring') == current['ring'] and parent.get('ring') == current['ring']
+                        and current.get('on_status', 'success') in ('any', run.get('status'))
+                        and step_index + 1 < len(steps) and depth <= MAX_CHAIN_DEPTH):
+                    following = steps[step_index + 1]
+                    add(_entry(following['automation'], following['slot'], dict(following.get('params') or {}),
+                               now, 'pipeline:' + pipeline_name, step_index + 1,
+                               pipeline=pipeline_name, pipeline_run=run['pipeline_run'], pipeline_step=step_index + 1,
+                               pipeline_digest=run['pipeline_digest'], ring=current['ring'], source_run_id=run['run_id']),
+                        ('pipeline', pipeline_name, run['pipeline_run'], step_index + 1, run['pipeline_digest']))
         # 1. manifest rules
         for target, entry in autos.items():
             for i, rule in enumerate((entry or {}).get("triggers") or []):
@@ -114,8 +168,20 @@ def compute(existing: dict | list | None, data: analytics.Data, manifest: dict, 
             except (ValueError, OSError) as exc:
                 stats["ignored_requests"].append({"file": f.name, "reason": str(exc)})
                 continue
+            lineage = {}
+            if 'pipeline' in req:
+                definition = _pipeline_definition(manifest, req.get('pipeline'))
+                first = (definition or {}).get('steps', [{}])[0]
+                if (not definition or req.get('pipeline_step') != 0
+                        or req.get('pipeline_digest') != _pipeline_digest(definition)
+                        or not isinstance(req.get('pipeline_run'), str) or not re.fullmatch(r'[0-9a-f]{32}', req['pipeline_run'])
+                        or req['automation'] != first.get('automation') or req.get('slot') != first.get('slot')
+                        or req.get('ring') != first.get('ring')):
+                    stats['ignored_requests'].append({'file': f.name, 'reason': 'invalid pipeline lineage'})
+                    continue
+                lineage = {k: req[k] for k in ('pipeline', 'pipeline_run', 'pipeline_step', 'pipeline_digest', 'ring')}
             add(_entry(req["automation"], req.get("slot", "poll"), req.get("params") or {}, now,
-                       f"operator:{req.get('requested_by', 'unknown')}", 1, requested_by=req.get("requested_by")),
+                       f"operator:{req.get('requested_by', 'unknown')}", 0 if lineage else 1, requested_by=req.get("requested_by"), **lineage),
                 ("operator", f.name, f.read_bytes().hex()))
 
     cutoff = now - RETENTION

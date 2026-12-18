@@ -203,7 +203,9 @@ def validate(m: dict) -> list[str]:
         for ring in rings:
             tv = (entry.get("rings") or {}).get(ring)
             if tv is None:
-                if not is_automation:  # shared components must exist in every ring; an automation may simply not be released there yet
+                if not is_automation and any(target_version(a or {}, ring) for a in (m.get('automations') or {}).values()):
+                    # An unreleased ring may have no components yet. Once an automation
+                    # is assigned, its shared runtime must be explicitly promoted too.
                     errs.append(f"{label}: ring {ring!r} has no version assigned")
             elif str(tv) not in vers:
                 errs.append(f"{label}: ring {ring!r} points at {tv} which is not in versions")

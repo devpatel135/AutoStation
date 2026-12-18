@@ -1,8 +1,18 @@
 # AutoStation
 
-An unattended-automation platform for locked-down Windows VDI fleets: a **thin per-user runtime** (Task Scheduler +
-self-heal + logging + LLM seam), a **git-native control plane** (GitLab only — no new server), and **governed rollout**
-(dev → pilot → broad rings, MR approval as the gate, kill-switch, rollback).
+An automation platform with a **per-user runtime**, the existing **GitHub Pages application and registry**, and
+**reviewed GitHub/GitLab release workflows** (dev → pilot → broad, pause and rollback). GitHub is the primary
+product path; GitLab remains supported. No additional shared control-plane service is required.
+
+The existing Fleet admin now prepares reviewed automation metadata/schedule changes and named event-chain pipelines.
+Optional registry operator policies scope provider identities to operations and targets. Local Studio keeps saved design
+sessions and deterministic Python/Node templates, with generated GitHub validation workflows. Install menus offer
+Windows/macOS per-automation choices backed by release metadata; macOS downloads stay unavailable until a matching
+signed installer has actual qualification evidence. Existing Windows development downloads remain available.
+
+See [product usage](docs/GITHUB_PRODUCT.md) and [shipping status](docs/SHIPPING_STATUS.md) for the exact behavior,
+validation evidence and remaining native-installation checks. These changes do not by themselves qualify every automation
+or installer for production.
 
 > Design rationale: [`docs/assessment.html`](docs/assessment.html) (open in a browser). Contracts between components:
 > [`docs/SPEC.md`](docs/SPEC.md). Start building automations: [`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md).
@@ -28,7 +38,7 @@ tools/                   new_automation.py scaffolder · test_all.py · e2e_demo
 docs/                    SPEC · AUTOMATION_STANDARD · GOVERNANCE · RUNBOOKS · SECURITY · API reference · getting started
 ```
 
-In production each `components/*` directory is its own GitLab project (each carries its own `.gitlab-ci.yml`;
+For GitLab deployments each `components/*` directory can be its own project (each carries its own `.gitlab-ci.yml`;
 `git subtree split --prefix=components/<name>` gives you the history-preserving split).
 
 ## Download the installer (real `.exe`, no admin, nothing to install first)
@@ -49,7 +59,7 @@ Replacing UiPath? Start at [`docs/UIPATH_PARITY.md`](docs/UIPATH_PARITY.md) and 
 ## Quick tour (no installs beyond Python)
 
 ```bash
-python -m pip install pytest pydantic jinja2
+python -m pip install -r requirements-test.txt
 python tools/test_all.py                                   # all suites
 python tools/e2e_demo.py --out e2e-out                     # whole platform end to end → e2e-out/public/index.html
 python -m wrapper_core dev components/examples/automation-hello-world --param simulate=network

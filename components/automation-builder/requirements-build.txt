@@ -1,0 +1,10 @@
+# Supported native build-tool release families. Install in a clean Python 3.12
+# build environment; record resolved versions/SBOM in the release evidence.
+# This constrains tool major versions; it is not a complete hash-locked environment.
+PyInstaller>=6,<7
+pytest>=7,<10
+pydantic>=2,<3
+Jinja2>=3,<4
+keyring>=25,<26
+tzdata>=2024.1
+truststore==0.10.5
